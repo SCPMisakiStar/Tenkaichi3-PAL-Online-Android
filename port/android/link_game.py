@@ -96,7 +96,8 @@ def main():
     if HOST:
         cc = [u.llvm("clang++"), "--target=aarch64-linux-gnu", "-fuse-ld=lld"]
     else:
-        cc = [str(NDK / "bin/aarch64-linux-android29-clang++"), "-static-libstdc++"]
+        # (-lGLESv3: Dear ImGui's OpenGL back end calls GLES directly on Android)
+        cc = [str(NDK / "bin/aarch64-linux-android29-clang++"), "-static-libstdc++", "-lGLESv3"]
     args = OUT / "objects.rsp"
     args.write_text("\n".join(str(o) for o in objs))
     link = cc + ["-shared", "-fPIC", f"@{args}", "-x", "c", str(SRC / "fixups.c"), "-x", "none", "-lm", f"-L{SDL_LIB}", "-lSDL3",
