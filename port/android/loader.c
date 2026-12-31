@@ -60,18 +60,19 @@ static int run_game(const char *files, const char *library, int demo, int pictur
     }
     mkdir("saves", 0755);
     setenv("BT3_SAVES", "saves", 1);
-    setenv("BT3_NOSOUND", "1", 1); /* sound is not ported yet: it ended the first test */
     setenv("BT3_NOMOVIE", "1", 1);
     if (demo) {
         setenv("BT3_DEMO", "1", 1);
     }
     if (picture) {
         setenv("BT3_GS", "gpu", 1);
+        setenv("BT3_FULLSCREEN", "1", 1); /* (else SDL brings the status and navigation bars back) */
         setenv("BT3_GS_THREAD", "0", 1); /* one thread to begin with */
     } else {
         setenv("BT3_GS", "none", 1);
         setenv("BT3_SETTINGS", "", 1);
         setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+        setenv("BT3_NOSOUND", "1", 1);
     }
 
 #ifdef __ANDROID__

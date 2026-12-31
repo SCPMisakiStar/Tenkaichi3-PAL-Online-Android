@@ -35,3 +35,10 @@ loads `libbt3loader.so` and calls its `SDL_main`. The game runs on its own threa
 (`Port_AndroidRun`), drawn with SDL_GPU (Vulkan), without the render thread, sound or videos for now.
 `TouchControls.java` draws a PS2 pad over the picture and gives it to SDL as one more controller. `game.log` has the
 speed every 5 seconds.
+
+## Stage 6: launcher, DragonLR's touch controls, sound
+
+`LauncherActivity` (after DragonLR's launcher, with its artwork and font) replaces the test screen; the touch controls
+are DragonLR's `TouchControls` and `TouchSkins`, fed to SDL through `PadBridge`. Every screen is landscape and
+immersive. On Android miniaudio has no device of its own: its mix goes into the SDL device (`gs/snd_ma.c`).
+Not brought over from DragonLR: the controls editor and hybrid style, ISO library with several games, mods, profiles.

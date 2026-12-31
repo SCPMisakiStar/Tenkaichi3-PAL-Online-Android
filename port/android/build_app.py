@@ -21,7 +21,7 @@ def main():
     lib = OUT / "app/src/main/jniLibs/arm64-v8a"
     assets = OUT / "app/src/main/assets"
     lib.mkdir(parents=True)
-    assets.mkdir(parents=True)
+    assets.mkdir(parents=True, exist_ok=True)
     shutil.copy(GAME / "libgame.so", lib)
     shutil.copy(pathlib.Path(os.environ["BT3_SDL3_LIB"]) / "libSDL3.so", lib)
     subprocess.run([str(ndk / "bin/aarch64-linux-android29-clang"), "-shared", "-fPIC", "-O2", "-Wall",
@@ -38,7 +38,7 @@ def main():
                 if f.is_file():
                     z.write(f, f.relative_to(ROOT))
     # what a PC release carries next to the program (port/tools/package.py): the fonts the port writes its text with,
-    # the menu translations and the online screens' pictures and sounds. MainActivity unpacks it into the files folder.
+    # the menu translations and the online screens' pictures and sounds. LauncherActivity unpacks it into the files folder.
     with zipfile.ZipFile(assets / "res.zip", "w", zipfile.ZIP_STORED) as z:
         for folder, pattern, to in (("port/third_party/fonts", "**/*", "fonts"), ("port/translations", "**/*", "translations"),
                                     ("port/tbo/ui", "*.png", "tbo/ui"), ("port/tbo/sfx", "*.wav", "tbo/sfx")):
