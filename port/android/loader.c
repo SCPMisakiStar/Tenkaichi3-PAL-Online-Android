@@ -63,6 +63,7 @@ static int run_demo(const char *files, const char *library) {
     setenv("BT3_SETTINGS", "", 1);
     setenv("BT3_DEMO", "1", 1);
     setenv("BT3_GS", "none", 1);
+    setenv("BT3_NOSOUND", "1", 1); /* this test has no picture and no sound */
     setenv("SDL_AUDIO_DRIVER", "dummy", 1); /* (no SDL Java classes in this test app) */
 
 #ifdef __ANDROID__

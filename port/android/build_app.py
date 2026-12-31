@@ -24,6 +24,11 @@ def main():
     subprocess.run([str(ndk / "bin/aarch64-linux-android29-clang"), "-shared", "-fPIC", "-O2", "-Wall",
                     str(ROOT / "port/android/loader.c"), "-o", str(lib / "libbt3loader.so"), "-ldl"], check=True)
     shutil.copy(GAME / "bt3.dat", assets)
+    # names for the offsets of a crash report: "address name" of every function, in order
+    nm = subprocess.run([str(ndk / "bin/llvm-nm"), "-n", "--defined-only", str(GAME / "libgame.so")],
+                        capture_output=True, text=True, check=True).stdout
+    (assets / "libgame.sym").write_text("".join(f"{p[0]} {p[2]}\n" for p in (l.split() for l in nm.splitlines())
+                                                if len(p) == 3 and p[1] in "tTwW" and not p[2].startswith("$")))
     with zipfile.ZipFile(assets / "repo.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for pattern in INSTALLER:
             for f in sorted(ROOT.glob(pattern)):

@@ -34,6 +34,8 @@ def port_file(f):
                                                                   "-include", "stdlib.h", "-include", "port_libm.h"]
     cmd = ["gcc", "-std=gnu99", "-c", "-O2", "-g", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-builtin", "-w",
            "-Iinclude", "-Iport/include", "-Iport/src", "-DBT3_WINDOW"] + soft + names
+    if f.name == "plat_crash.c":  # dladdr (before the forced includes, which fix the C library's features)
+        cmd.append("-D_GNU_SOURCE")
     if soft and not names:
         r = u.compile_ee(cmd, f, o)
     else:
@@ -94,7 +96,9 @@ def main():
         subprocess.run([u.llvm("clang")] + u.CLANG_TARGET + ["-c", str(s), "-o", str(o)], check=True)
         objs.append(o)
     for n, e in skipped:
-        print("not built yet:", n, "--", e[-160:])
+        print("FAILED", n, "--", e[-200:])
+    if skipped:  # (a file left out would be silently replaced by stubs)
+        sys.exit(1)
 
     if HOST:
         cc = [u.llvm("clang++"), "--target=aarch64-linux-gnu", "-fuse-ld=lld"]

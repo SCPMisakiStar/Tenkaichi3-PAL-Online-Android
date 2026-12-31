@@ -85,6 +85,10 @@ static void engine_stop(void) {
 /* The engine, made the first time a native stream starts (so a run without one never touches a device here). */
 static int engine(void) {
     if (sEngineState == 0) {
+        if (getenv("BT3_NOSOUND") != NULL) { /* (as for the game's other sound, gs/snd_adx.c) */
+            sEngineState = -1;
+            return 0;
+        }
         if (ma_engine_init(NULL, &sEngine) == MA_SUCCESS) {
             sEngineState = 1;
             atexit(engine_stop);

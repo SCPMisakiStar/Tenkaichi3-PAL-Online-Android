@@ -15,12 +15,19 @@ import android.widget.TextView;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -156,14 +163,53 @@ public class MainActivity extends Activity {
     /** Shows what the game has written, once a second, and how long it has been running. */
     private void watch(int seconds) {
         ui.postDelayed(() -> {
-            String log = read("demo.log") + read("bt3_crash.txt");
-            text.setText("BT3 Android, prueba 2 - " + (seconds + 1) + " s\n" + log);
+            String log = read("demo.log");
+            text.setText("BT3 Android, prueba 3 - " + (seconds + 1) + " s\n" + named(log));
             if (log.contains("battle finished") && log.contains("tiempo total")) {
                 watching = false;
                 return;
             }
             watch(seconds + 1);
         }, 1000);
+    }
+
+    private long[] addresses;
+    private String[] names;
+
+    /** Adds the function's name to each "@+0x..." of a crash report (assets/libgame.sym). */
+    private String named(String log) {
+        Matcher m = Pattern.compile("@\\+0x([0-9a-f]+)").matcher(log);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) {
+            loadSymbols();
+            long at = Long.parseLong(m.group(1), 16);
+            int i = Arrays.binarySearch(addresses, at);
+            i = i >= 0 ? i : -i - 2;
+            m.appendReplacement(out, Matcher.quoteReplacement(i < 0 ? m.group()
+                    : names[i] + "+0x" + Long.toHexString(at - addresses[i])));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    private void loadSymbols() {
+        if (addresses != null) {
+            return;
+        }
+        List<String[]> all = new ArrayList<>();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(getAssets().open("libgame.sym")))) {
+            for (String l; (l = in.readLine()) != null; ) {
+                all.add(l.split(" "));
+            }
+        } catch (IOException e) {
+            line("ERROR: " + e.getMessage());
+        }
+        addresses = new long[all.size()];
+        names = new String[all.size()];
+        for (int i = 0; i < addresses.length; i++) {
+            addresses[i] = Long.parseLong(all.get(i)[0], 16);
+            names[i] = all.get(i)[1];
+        }
     }
 
     private String read(String name) {

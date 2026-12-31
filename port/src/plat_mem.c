@@ -231,6 +231,9 @@ __attribute__((visibility("default"))) int Port_AndroidRun(int argc, char **argv
     map(STACK_BASE, STACK_SIZE, "the game's stack");
     sGameStackTop = (uint8_t *)Port_Ptr(STACK_BASE + STACK_SIZE);
     gPortStage = "the game is running (on its stack in the window)";
+    if (getenv("BT3_CRASH_TEST") != NULL) { /* testing the crash report */
+        *(volatile int *)Port_Ptr(8) = 0;
+    }
     Port_CallOnStack(game_main, sGameStackTop);
     return sResult;
 }
