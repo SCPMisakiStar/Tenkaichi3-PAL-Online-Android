@@ -26,7 +26,7 @@ static uint32_t sHeapNext = HEAP_FIRST, sHeapEnd = HEAP_END;
 
 /* The 64-bit builds (the game's pointers 4 bytes wide, ptr32.py) keep the port's blocks for the game in a region of
    their own (Port_LowAlloc); the 32-bit build uses the C library's. */
-#if defined(__x86_64__) || defined(__APPLE__)
+#if defined(__x86_64__) || defined(__APPLE__) || defined(BT3_WINDOW)
 #define PORT_LOW_REGION 1
 #else
 #define PORT_LOW_REGION 0
@@ -173,6 +173,65 @@ int __wrap_main(int argc, char **argv) {
     tib->StackBase = base;
     tib->StackLimit = limit;
     *dealloc = old;
+    return sResult;
+}
+
+#elif defined(BT3_WINDOW)
+/* ------------------------------------------------------------------------------------------------------ Android
+   The window model of macOS (port_addr.h). The app's loader reserves 4 GB on a 4 GB boundary and loads this
+   library 0x20000000 into it (port/android/probe.c did the same on a phone); the PS2's regions are then mapped
+   over that reservation. The game's main() runs on a stack in the window, started by Port_AndroidRun. */
+#include <sys/mman.h>
+#include <unistd.h>
+
+/* The window's base for the game's code (port/tools/macwin/macwin.cpp loads it in every function). */
+void *Port_Window = (void *)(__ehdr_start - 0x20000000);
+
+static void *map_at(uint32_t addr, uint32_t size) {
+    uintptr_t page = (uintptr_t)getpagesize(), at = (PORT_WINDOW + addr) & ~(page - 1);
+    size_t n = (size_t)((PORT_WINDOW + addr + size - at + page - 1) & ~(page - 1));
+    /* MAP_FIXED replaces what is there: only the loader's reservation, which the boundary check stands for */
+    void *p = (PORT_WINDOW & 0xFFFFFFFFu) == 0
+                  ? mmap((void *)at, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0)
+                  : MAP_FAILED;
+
+    return p == (void *)at ? p : NULL;
+}
+
+static void map(uint32_t addr, uint32_t size, const char *what) {
+    if (map_at(addr, size) == NULL) {
+        fprintf(stderr, "bt3: cannot map %s at window + 0x%08X\n", what, addr);
+        exit(2);
+    }
+}
+
+static void map_heap(void) {
+    map(HEAP_BASE, HEAP_END - HEAP_BASE, "the game heap");
+}
+
+#define STACK_BASE 0x02000000u
+#define STACK_SIZE 0x01000000u
+extern int main(int argc, char **argv);
+extern void Port_CallOnStack(void (*fn)(void), void *top);
+PORT_HOST static int sArgc = 0, sResult = 0;
+PORT_HOST static char **sArgv = NULL;
+
+/* fn() with the stack pointer at `top`. */
+__asm__(".text\n.globl Port_CallOnStack\n.p2align 2\nPort_CallOnStack:\n"
+        "    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n    mov sp, x1\n    blr x0\n"
+        "    mov sp, x29\n    ldp x29, x30, [sp], #16\n    ret\n");
+
+static void game_main(void) {
+    sResult = main(sArgc, sArgv);
+}
+
+__attribute__((visibility("default"))) int Port_AndroidRun(int argc, char **argv) {
+    sArgc = argc;
+    sArgv = argv;
+    map(STACK_BASE, STACK_SIZE, "the game's stack");
+    sGameStackTop = (uint8_t *)Port_Ptr(STACK_BASE + STACK_SIZE);
+    gPortStage = "the game is running (on its stack in the window)";
+    Port_CallOnStack(game_main, sGameStackTop);
     return sResult;
 }
 
@@ -690,7 +749,7 @@ static void low_region_take(void) {
             exit(2);
         }
         sLowCommitted = sLowArena;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(BT3_WINDOW)
         sLowArena = map_at(LOW_ARENA_BASE, LOW_ARENA_SIZE); /* (pages are only taken as they are first used) */
         if (sLowArena == NULL) {
             fprintf(stderr, "bt3: the window has no room for the port's own blocks\n");

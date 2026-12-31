@@ -134,59 +134,8 @@ def cc(f):
         print("no C for:", f.name, " ".join(missing))
     return o if r.returncode == 0 else None, f, r.stderr, getattr(r, "pending", None)
 
-def main():
-    OBJ.mkdir(parents=True, exist_ok=True)
-    testing = ["-DBT3_TESTING"] if os.environ.get("BT3_TESTING") == "1" else []  # port/src/port_test.h: never for a release
-    if testing:
-        print("a TESTING build (BT3_TESTING=1): not for a release")
-    key = buildkey.flags()  # (first: a key that cannot be used stops the build before anything is compiled)
-    fs = portsrc.sources()
-    with concurrent.futures.ProcessPoolExecutor(16) as ex:
-        res = list(ex.map(cc, fs))
-    pending = [p for _, _, _, p in res if p]  # (the macOS build: files waiting for mac_finish)
-    bad = [(f, e) for o, f, e, _ in res if o is None]
-    for f, e in bad:
-        print("FAILED", f.name, next((l for l in e.splitlines() if "rror" in l or l.startswith("ptr32")), e.strip()[:150])[:200])
-    objs = [str(o) for o, _, _, _ in res if o]
-    if BITS64:
-        # The game's data tables, assembled for this target: with their values (gen_data.py's sources, made from the
-        # user's disc) when those exist, else as blank tables of the same shape (port/data, make_skeleton.py), whose
-        # values the program fetches from the disc at start. BT3_SKELETON=1 takes the blank ones in any case; that
-        # is how releases are built, so that a build needs no disc.
-        real = sorted((ROOT / "port/build/gen/data").glob("*.s"))
-        blank = os.environ.get("BT3_SKELETON") == "1" or not real
-        DATA.mkdir(exist_ok=True)
-        for old in DATA.glob("*.o"):
-            old.unlink()
-        (DATA / "SKELETON").unlink(missing_ok=True)
-        if blank:
-            (DATA / "SKELETON").write_text("built from port/data: finish with make_dat.py\n")
-        for f in (sorted((ROOT / "port/data").glob("*.s")) if blank else real):
-            if MAC:  # Mach-O names and window offsets for the tables' pointers (macho.py)
-                import macho
-                m = DATA / f.name
-                m.write_text(macho.asm(f.read_text()))
-                r = subprocess.run([llvm("clang")] + CLANG_TARGET + ["-c", "-x", "assembler", str(m), "-o", str(DATA / (f.name[:-2] + ".o"))],
-                                   cwd=ROOT, capture_output=True, text=True)
-            else:
-                r = subprocess.run([PREFIX + "as"] + ([] if WIN else ["--64"]) + [str(f), "-o", str(DATA / (f.name[:-2] + ".o"))], capture_output=True, text=True)
-            if r.returncode:
-                print("FAILED", f.name, r.stderr.splitlines()[0][:150])
-        objs += [str(o) for o in sorted(DATA.glob("*.o"))]
-    else:
-        objs += [str(o) for o in sorted((ROOT / "port/build/obj_data").glob("*.o"))]  # from gen_data.py
-    # PC-only code: the vector-library references under the game's names, and port/src.
-    for f in sorted((ROOT / "port/third_party/newlib_libm").glob("*.c")):  # the PS2's maths library, software float
-        o = OBJ / ("nl_" + f.stem + ".o")
-        r = compile_ee(["gcc", "-m32", "-std=gnu89", "-c", "-O2", "-g", "-fno-pic", "-msoft-float", "-mno-sse", "-mno-mmx",
-                        "-malign-double", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-builtin", "-w",
-                        "-Iport/include", f"-I{f.parent}", "-include", "newlib_shim.h"], f, o)
-        if r.returncode:
-            print("FAILED", f.name, r.stderr.splitlines()[0][:150])
-        else:
-            objs.append(str(o))
-            if getattr(r, "pending", None):
-                pending.append(r.pending)
+def gen_headers():
+    """port/build/gen/gs: the version, the shaders and pictures the renderer includes. Returns the folder."""
     # renderer: ordinary host code, hardware float. Its shaders are compiled to SPIR-V and embedded.
     gen = ROOT / "port/build/gen/gs"
     gen.mkdir(parents=True, exist_ok=True)
@@ -252,6 +201,62 @@ def main():
                    for n in ("trim", "fill"))
     (gen / "bars_png.h").write_text("/* generated from port/assets/bars by port/tools/undefined.py */\n" + bars)
     (gen / "shaders.h").write_text("/* generated from port/src/gs/shaders by port/tools/undefined.py */\n" + "".join(arrays))
+    return gen
+
+def main():
+    OBJ.mkdir(parents=True, exist_ok=True)
+    testing = ["-DBT3_TESTING"] if os.environ.get("BT3_TESTING") == "1" else []  # port/src/port_test.h: never for a release
+    if testing:
+        print("a TESTING build (BT3_TESTING=1): not for a release")
+    key = buildkey.flags()  # (first: a key that cannot be used stops the build before anything is compiled)
+    fs = portsrc.sources()
+    with concurrent.futures.ProcessPoolExecutor(16) as ex:
+        res = list(ex.map(cc, fs))
+    pending = [p for _, _, _, p in res if p]  # (the macOS build: files waiting for mac_finish)
+    bad = [(f, e) for o, f, e, _ in res if o is None]
+    for f, e in bad:
+        print("FAILED", f.name, next((l for l in e.splitlines() if "rror" in l or l.startswith("ptr32")), e.strip()[:150])[:200])
+    objs = [str(o) for o, _, _, _ in res if o]
+    if BITS64:
+        # The game's data tables, assembled for this target: with their values (gen_data.py's sources, made from the
+        # user's disc) when those exist, else as blank tables of the same shape (port/data, make_skeleton.py), whose
+        # values the program fetches from the disc at start. BT3_SKELETON=1 takes the blank ones in any case; that
+        # is how releases are built, so that a build needs no disc.
+        real = sorted((ROOT / "port/build/gen/data").glob("*.s"))
+        blank = os.environ.get("BT3_SKELETON") == "1" or not real
+        DATA.mkdir(exist_ok=True)
+        for old in DATA.glob("*.o"):
+            old.unlink()
+        (DATA / "SKELETON").unlink(missing_ok=True)
+        if blank:
+            (DATA / "SKELETON").write_text("built from port/data: finish with make_dat.py\n")
+        for f in (sorted((ROOT / "port/data").glob("*.s")) if blank else real):
+            if MAC:  # Mach-O names and window offsets for the tables' pointers (macho.py)
+                import macho
+                m = DATA / f.name
+                m.write_text(macho.asm(f.read_text()))
+                r = subprocess.run([llvm("clang")] + CLANG_TARGET + ["-c", "-x", "assembler", str(m), "-o", str(DATA / (f.name[:-2] + ".o"))],
+                                   cwd=ROOT, capture_output=True, text=True)
+            else:
+                r = subprocess.run([PREFIX + "as"] + ([] if WIN else ["--64"]) + [str(f), "-o", str(DATA / (f.name[:-2] + ".o"))], capture_output=True, text=True)
+            if r.returncode:
+                print("FAILED", f.name, r.stderr.splitlines()[0][:150])
+        objs += [str(o) for o in sorted(DATA.glob("*.o"))]
+    else:
+        objs += [str(o) for o in sorted((ROOT / "port/build/obj_data").glob("*.o"))]  # from gen_data.py
+    # PC-only code: the vector-library references under the game's names, and port/src.
+    for f in sorted((ROOT / "port/third_party/newlib_libm").glob("*.c")):  # the PS2's maths library, software float
+        o = OBJ / ("nl_" + f.stem + ".o")
+        r = compile_ee(["gcc", "-m32", "-std=gnu89", "-c", "-O2", "-g", "-fno-pic", "-msoft-float", "-mno-sse", "-mno-mmx",
+                        "-malign-double", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-builtin", "-w",
+                        "-Iport/include", f"-I{f.parent}", "-include", "newlib_shim.h"], f, o)
+        if r.returncode:
+            print("FAILED", f.name, r.stderr.splitlines()[0][:150])
+        else:
+            objs.append(str(o))
+            if getattr(r, "pending", None):
+                pending.append(r.pending)
+    gen = gen_headers()
     for f in sorted((ROOT / "port/src/gs").glob("*.c")):
         o = OBJ / ("gs_" + f.stem + ".o")
         r = run(["gcc", "-m32", "-std=gnu99", "-c", "-O2", "-g", "-fno-pic", "-msse2", "-mfpmath=sse", "-fno-strict-aliasing",

@@ -11,12 +11,16 @@ Hecho (comprobado en Linux, sin móvil):
 Comprobado en un Infinix X692 (Helio G80, Android 10, páginas de 4 KB): la app de prueba carga el módulo con
 `android_dlopen_ext` en la ventana, mapea la memoria de PS2 y pasa las comprobaciones. Vulkan 1.1.108, Mali-G52.
 
-Etapa 2: `port/android/link_game.py` enlaza el juego, las tablas de `port/data` (`port/tools/elfdata.py`) y el C
-portable del port en `libgame.so`. No se puede ejecutar: lo que falta son stubs (`stubs.txt`). `a11y_game.c` aún
-no compila.
+Etapas 2 y 3: `port/android/link_game.py` enlaza en `libgame.so` el juego, las tablas de `port/data`
+(`port/tools/elfdata.py`), el C del port, el renderizador y las ventanas (`port/src/gs`, ImGui) con SDL3 3.4.12
+(`BT3_SDL3` = fuentes, `BT3_SDL3_LIB` = carpeta con `libSDL3.so` compilada para el destino). `plat_mem.c` tiene la
+rama Android de la ventana y `Port_AndroidRun`. Lo que queda como stubs (`stubs.txt`) son rutinas de las
+bibliotecas de PS2. Enlaza, pero nunca se ha ejecutado.
 
 App de prueba: en GitHub, Actions > Android probe > Run workflow; descarga `bt3-probe`, instala el APK
 y envía una captura. Desinstala la anterior antes de instalar una nueva (la clave de firma cambia).
 
-Falta: plat_mem para Android, SDL3 y Vulkan (`port/src/gs`), rellenar las tablas desde el disco (`make_dat.py`),
-sonido, extracción de la ISO en el móvil, controles táctiles, red y rendimiento.
+Falta: app con la actividad de SDL que reserve la ventana y llame a `Port_AndroidRun`, rutas de datos en el móvil,
+extracción de la ISO y relleno de las tablas (`make_dat.py` para ELF), lista de variables del estado
+(`make_state.py`), reinicio de la app al cambiar de idioma o entrar en línea (hoy usa `execv`), controles
+táctiles, red y rendimiento.

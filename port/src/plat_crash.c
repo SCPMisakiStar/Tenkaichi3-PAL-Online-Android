@@ -151,7 +151,12 @@ __attribute__((constructor(101))) static void crash_init(void) {
     AddVectoredExceptionHandler(1, on_crash);
 }
 #else
+#ifdef __ANDROID__ /* bionic has execinfo only from Android 13: the report goes without the backtrace for now */
+#define backtrace(frames, n) 0
+#define backtrace_symbols_fd(frames, n, fd) ((void)0)
+#else
 #include <execinfo.h>
+#endif
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
