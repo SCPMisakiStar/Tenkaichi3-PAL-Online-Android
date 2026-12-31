@@ -75,14 +75,14 @@ static void regions_init(void) {
             int marks = 0;
             while (sRegions < MAX_REGIONS - 2 && fscanf(fp, "%llx %llx", &a, &size) == 2) {
                 if (a < 2) {
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW)) /* (the list holds game addresses: offsets in the window, port_addr.h) */
+#if (defined(__APPLE__) || defined(BT3_WINDOW)) /* (the list holds game addresses: offsets in the window, port_addr.h) */
                     marks += size == Port_Addr(a == 0 ? (const void *)&gPortResim : (const void *)&gPortVBlanks);
 #else
                     marks += (uintptr_t)size == (a == 0 ? (uintptr_t)&gPortResim : (uintptr_t)&gPortVBlanks);
 #endif
                     continue;
                 }
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
                 sRegion[sRegions].p = (const uint8_t *)Port_Ptr((uint32_t)a);
 #else
                 sRegion[sRegions].p = (const uint8_t *)(uintptr_t)a;
@@ -208,7 +208,7 @@ void Port_StateLog(unsigned vblank, const void *fight, unsigned fightSize) {
  *                    input arrives late: several frames are undone and replayed.
  * ------------------------------------------------------------------------------------------------------------- */
 #if defined(__x86_64__) || (defined(__APPLE__) || defined(BT3_WINDOW))
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
 /* macOS: as on Windows, the registers are kept with a setjmp (the C library's, without the signal mask: macOS has
    no ucontext functions on arm64) and the copy back runs on another stack through the port's stack switch. */
 #include <setjmp.h>
@@ -231,7 +231,7 @@ extern void Port_PadPlaySeek(long pos);
 typedef struct Snapshot {
     struct { uint8_t *at; size_t n; uint8_t *copy; size_t cap; } part[MAX_PARTS];
     int parts;
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
     jmp_buf jb;
 #elif defined(_WIN32)
     void *jb[5];
@@ -282,7 +282,7 @@ static int __attribute__((noinline)) state_save(Snapshot *s) {
     s->padPos = Port_PadPlayPos();
     s->loaded = 0;
     part_save(s, sp, (size_t)(top - sp)); /* the stack last: this frame's own contents as they are now */
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
     if (_setjmp(s->jb) != 0) {
         return 1;
     }
@@ -311,7 +311,7 @@ static void loader(void) {
     }
     Port_PadPlaySeek(s->padPos);
     s->loaded = 1;
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
     _longjmp(s->jb, 1);
 #elif defined(_WIN32)
     __builtin_longjmp(s->jb, 1);
@@ -372,7 +372,7 @@ static uint64_t parts_hash(void) {
  * A read() into a read-only page does not fault, it fails: whatever lets the system write file data straight
  * into the game's memory calls Port_StateTouch first.
  * ------------------------------------------------------------------------------------------------------------- */
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
 #define PG 16384u /* the page size of Apple Silicon: what mprotect works in */
 #else
 #define PG 4096u
@@ -402,7 +402,7 @@ static uint32_t sRollId;
 static int tracked_part(const uint8_t *p) {
     int t;
     for (t = 0; t < sTracks; t++) {
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
         if (p >= sTrack[t].base && p < sTrack[t].base + PG) { /* (the heap starts inside its first tracked page) */
 #else
         if (p == sTrack[t].base) {
@@ -515,7 +515,7 @@ static void track_start(void) {
         regions_init();
     }
     Port_HeapRegion(&heap, &heapSize);
-#if ((defined(__APPLE__) || defined(BT3_WINDOW)) || defined(BT3_WINDOW))
+#if (defined(__APPLE__) || defined(BT3_WINDOW))
     /* the heap starts inside a 16 KB page (0x003BE000); the mapping starts on that page, and so does the tracking */
     heapSize += (uint32_t)((uintptr_t)heap & (PG - 1));
     heap -= (uintptr_t)heap & (PG - 1);

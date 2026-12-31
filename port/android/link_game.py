@@ -116,6 +116,7 @@ def main():
         sys.exit("LINK FAILED\n" + "\n".join(r.stderr.splitlines()[:30]))
     print(f"libgame.so linked: {len(objs)} objects, {len(need)} symbols still stubs, "
           f"{(OUT / 'libgame.so').stat().st_size >> 20} MB")
+    print("stubs outside the PS2 libraries:", " ".join(n for n in need if not n.startswith("func_")) or "none")
 
 if __name__ == "__main__":
     main()
