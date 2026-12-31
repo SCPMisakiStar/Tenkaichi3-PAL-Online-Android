@@ -105,7 +105,7 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try (ParcelFileDescriptor iso = getContentResolver().openFileDescriptor(uri, "r")) {
                 File repo = new File(getFilesDir(), "repo");
-                unzip(repo);
+                unzip("repo.zip", repo);
                 if (!Python.isStarted()) {
                     Python.start(new AndroidPlatform(getApplicationContext()));
                 }
@@ -124,8 +124,8 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void unzip(File to) throws IOException {
-        try (ZipInputStream zip = new ZipInputStream(getAssets().open("repo.zip"))) {
+    private void unzip(String asset, File to) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(getAssets().open(asset))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 File f = new File(to, e.getName());
                 if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + "/") || e.isDirectory()) {
@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
         try (InputStream in = getAssets().open("bt3.dat");
              OutputStream out = new FileOutputStream(new File(getFilesDir(), "bt3.dat"))) {
             copy(in, out);
+            unzip("res.zip", getFilesDir()); // fonts, translations, the online screens' pictures
         } catch (IOException e) {
             line("ERROR: " + e.getMessage());
             return;

@@ -37,6 +37,14 @@ def main():
             for f in sorted(ROOT.glob(pattern)):
                 if f.is_file():
                     z.write(f, f.relative_to(ROOT))
+    # what a PC release carries next to the program (port/tools/package.py): the fonts the port writes its text with,
+    # the menu translations and the online screens' pictures and sounds. MainActivity unpacks it into the files folder.
+    with zipfile.ZipFile(assets / "res.zip", "w", zipfile.ZIP_STORED) as z:
+        for folder, pattern, to in (("port/third_party/fonts", "**/*", "fonts"), ("port/translations", "**/*", "translations"),
+                                    ("port/tbo/ui", "*.png", "tbo/ui"), ("port/tbo/sfx", "*.wav", "tbo/sfx")):
+            for f in sorted((ROOT / folder).glob(pattern)):
+                if f.is_file():
+                    z.write(f, f"{to}/{f.relative_to(ROOT / folder)}")
     print("app project in", OUT)
 
 if __name__ == "__main__":

@@ -1815,6 +1815,17 @@ static void walk_chain(uint32_t tadr, int tte, void (*block)(const uint32_t *tag
         if (sDumpFrame == (int)sFrame) {
             fprintf(stderr, "  dma tag at %08x: id %u qwc %u addr %08x | %08x %08x (depth %u)\n", (unsigned)Port_Addr(tag), id, qwc, addr, tag[2], tag[3], sp);
         }
+#ifdef __ANDROID__
+        if (data == NULL && qwc != 0) { /* a block that refers to nothing: left out rather than a crash, and said */
+            static int said;
+            if (said < 8) {
+                said++;
+                fprintf(stderr, "bt3: list block without data at %08x: %08x %08x %08x %08x (frame %u)\n", tadr - 16, tag[0], tag[1],
+                        tag[2], tag[3], (unsigned)sFrame);
+            }
+            qwc = 0;
+        }
+#endif
         block(tag, data, qwc, tte);
         if (end) {
             break;
