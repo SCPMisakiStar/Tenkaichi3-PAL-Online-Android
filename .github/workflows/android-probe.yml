@@ -1,0 +1,28 @@
+name: Android probe
+on:
+  workflow_dispatch:
+  push:
+    paths: ['port/android/**', 'port/tools/**', '.github/workflows/android-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 llvm-20 llvm-20-dev lld-20
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install libclang==18.1.1
+      - name: APK
+        run: /tmp/venv/bin/python3 port/android/build_probe.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt3-probe
+          path: port/build/android/bt3-probe.apk
+      - name: Every game source compiles for arm64
+        run: BT3_SYSROOT=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot /tmp/venv/bin/python3 port/tools/android_check.py

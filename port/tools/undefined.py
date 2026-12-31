@@ -8,7 +8,7 @@ import buildkey
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The build variants (BT3_CC): see toolchain.py.
-from toolchain import VARIANT, WIN, MAC, BITS64, PREFIX, CLANG_TARGET, OBJ, DATA, sdl3, llvm
+from toolchain import VARIANT, WIN, MAC, ANDROID, WINDOW, BITS64, PREFIX, CLANG_TARGET, OBJ, DATA, sdl3, llvm
 
 # macOS / arm64: x86 code-generation flags have no meaning there. Software float is not a front-end option on arm64:
 # the IR is made as usual and the code generator is told there is no floating-point unit (llc -mattr, below), which
@@ -19,10 +19,14 @@ MAC_FLAGS = ["-fno-vectorize", "-fno-slp-vectorize", "-Wno-error=return-mismatch
              "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types", "-Wno-error=implicit-function-declaration", "-Wno-error=implicit-int"]
 MAC_IR = ["-Xclang", "-disable-llvm-passes"]  # the window pass sees the code as written ((u32)p is still a ptrtoint and a
 # trunc, not folded into a shift or a mask); macwin.run optimises after it
-MAC_LLC = ["-mtriple=arm64-apple-macos11", "-mattr=-fp-armv8,-neon", "-relocation-model=pic"]
+MAC_LLC = ["-mtriple=" + ("aarch64-linux-android29" if ANDROID else "arm64-apple-macos11"), "-mattr=-fp-armv8,-neon", "-relocation-model=pic"]
 
 def variant(cmd):
     """The command for this build variant: clang for everything built with software float, 64-bit or Windows flags."""
+    if ANDROID:
+        soft = "-msoft-float" in cmd
+        cc = llvm("clang++" if cmd[0] == "g++" else "clang")
+        return [cc] + CLANG_TARGET + [a for a in cmd[1:] if a not in MAC_DROP] + (["-fms-extensions"] + MAC_FLAGS if soft else [])
     if MAC:
         soft = "-msoft-float" in cmd
         cc = llvm("clang++" if cmd[0] == "g++" else "clang") if soft else ("clang++" if cmd[0] == "g++" else "clang")
@@ -43,7 +47,7 @@ def variant(cmd):
     return ["clang"] + CLANG_TARGET + cmd[1:] + ["-mno-x87", "-Wno-error=return-mismatch"] + extra
 
 def run(cmd, **kw):
-    if MAC and "-msoft-float" in cmd:  # software float on arm64 is a code-generator option: through IR and llc
+    if WINDOW and "-msoft-float" in cmd:  # software float on arm64 is a code-generator option: through IR and llc
         return mac_soft(variant(cmd), **kw)
     return subprocess.run(variant(cmd), **kw)
 
@@ -87,17 +91,17 @@ def compile_ee(cmd, src, o):
         return r
     i = pathlib.Path(str(o)[:-2] + ".i")
     i.write_text(eeconst.transform(r.stdout))
-    if BITS64 and (cmd[0] == "clang" or MAC) and not o.name.startswith("nl_"):  # the game's pointers: 4 bytes (not the maths library: no game text)
+    if BITS64 and (cmd[0] == "clang" or WINDOW) and not o.name.startswith("nl_"):  # the game's pointers: 4 bytes (not the maths library: no game text)
         import ptr32
         std = next((a for a in cmd if a.startswith("-std=")), "-std=gnu89")
         try:
             text = ptr32.transform(str(i), ["-x", "cpp-output"] + (CLANG_TARGET or ["-m64"]) + [std, "-fms-extensions", "-w", "-Wno-error=return-mismatch"] +
                                    (["-mno-ms-bitfields"] if WIN else []) +
-                                   (["-Wno-error=return-type"] if MAC else []))  # (pip's libclang 18: the older name of return-mismatch)
+                                   (["-Wno-error=return-type"] if WINDOW else []))  # (pip's libclang 18: the older name of return-mismatch)
         except RuntimeError as e:
             return subprocess.CompletedProcess(cmd, 1, "", f"ptr32: {e}\n")
         i.write_text(text, encoding="latin-1")
-    if cmd[0] == "clang" or MAC:  # no -fpreprocessed: the input is named as preprocessed, and the forced includes are dropped
+    if cmd[0] == "clang" or WINDOW:  # no -fpreprocessed: the input is named as preprocessed, and the forced includes are dropped
         c2, skip = [], False
         for a in cmd:
             if skip:
@@ -106,7 +110,7 @@ def compile_ee(cmd, src, o):
                 skip = True
             else:
                 c2.append(a)
-        if MAC:  # through LLVM IR: the game's addresses become offsets in the window (macwin), then arm64 code, no FPU
+        if WINDOW:  # through LLVM IR: the game's addresses become offsets in the window (macwin), then arm64 code, no FPU
             ll = pathlib.Path(str(o)[:-2] + ".ll")
             r = subprocess.run(c2 + ["-S", "-emit-llvm"] + MAC_IR + ["-x", "cpp-output", str(i), "-o", str(ll)], cwd=ROOT, capture_output=True, text=True)
             return r if r.returncode else mac_pending(ll, o, o.name.startswith(("pc_", "nl_")))

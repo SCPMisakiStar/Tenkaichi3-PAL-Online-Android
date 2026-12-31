@@ -17,20 +17,27 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 VARIANT = os.environ.get("BT3_CC", "gcc")
 WIN = VARIANT == "win64"
 MAC = VARIANT == "mac64"
-BITS64 = VARIANT in ("clang64", "win64", "mac64")
+ANDROID = VARIANT == "android"
+WINDOW = MAC or ANDROID  # game addresses are offsets in a 4 GB window (macwin)
+BITS64 = VARIANT in ("clang64", "win64", "mac64", "android")
 ON_WINDOWS = os.name == "nt" or sys.platform in ("msys", "cygwin")
 PREFIX = "x86_64-w64-mingw32-" if WIN and not ON_WINDOWS else ""
 MAC_TRIPLE = "arm64-apple-macos11"
-LLVM = pathlib.Path(os.environ.get("BT3_LLVM", "/opt/homebrew/opt/llvm/bin")) if MAC else None
+# Android: LLVM 20 or later (19 ignores __ptr32 on aarch64 Linux). BT3_SYSROOT = the NDK's sysroot; without it the
+# code is only checked against the host's aarch64-linux-gnu headers.
+ANDROID_SYSROOT = os.environ.get("BT3_SYSROOT")
+ANDROID_TARGET = ([f"--target=aarch64-linux-android29", f"--sysroot={ANDROID_SYSROOT}"] if ANDROID_SYSROOT else ["--target=aarch64-linux-gnu"]) + ["-fPIC"]
+LLVM = (pathlib.Path(os.environ.get("BT3_LLVM", "/opt/homebrew/opt/llvm/bin")) if MAC else
+        pathlib.Path(os.environ.get("BT3_LLVM", "/usr/lib/llvm-20/bin")) if ANDROID else None)
 
 def llvm(tool):
     """An LLVM tool by name: Homebrew's for the macOS build, the one on PATH otherwise."""
-    return str(LLVM / tool) if MAC else tool
+    return str(LLVM / tool) if WINDOW else tool
 
 def mac_sdk():
     return subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
 
-CLANG_TARGET = ["--target=x86_64-w64-mingw32"] if WIN else [f"--target={MAC_TRIPLE}", "-isysroot", mac_sdk()] if MAC else []
+CLANG_TARGET = ["--target=x86_64-w64-mingw32"] if WIN else [f"--target={MAC_TRIPLE}", "-isysroot", mac_sdk()] if MAC else ANDROID_TARGET if ANDROID else []
 OBJ = ROOT / ("port/build/obj" if VARIANT == "gcc" else "port/build/obj_" + VARIANT)
 DATA = ROOT / ("port/build/obj_data" if not BITS64 else "port/build/obj_data_win64" if WIN else
                "port/build/obj_data_mac64" if MAC else "port/build/obj_data64")

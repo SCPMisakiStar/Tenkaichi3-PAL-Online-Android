@@ -42,10 +42,16 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
+#if __has_include("llvm/Plugins/PassPlugin.h")
 #include "llvm/Plugins/PassPlugin.h"
+#else
+#include "llvm/Passes/PassPlugin.h" // LLVM 20 (the Android build)
+#endif
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include <map>
 #include <vector>
 
@@ -562,6 +568,86 @@ struct Window {
         }
     }
 
+    // ELF (the Android build) has no relocation for "symbol - image base" in a table, as Mach-O does: a game
+    // address in a variable's initializer is left zero there and written by a constructor when the library loads.
+    // The stores are volatile so that the optimizer does not fold them back into the initializer.
+    bool usesBase(Constant *C) {
+        if (C->getName() == "_mh_execute_header") {
+            return true;
+        }
+        if (isa<GlobalValue>(C)) {
+            return false;
+        }
+        for (Use &U : C->operands()) {
+            if (usesBase(cast<Constant>(U.get()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    Constant *strip(Constant *C, std::vector<unsigned> &path, std::vector<std::pair<std::vector<unsigned>, Constant *>> &out) {
+        if (!usesBase(C)) {
+            return C;
+        }
+        if (isa<ConstantExpr>(C)) {
+            out.push_back({path, C});
+            return Constant::getNullValue(C->getType());
+        }
+        std::vector<Constant *> ops;
+        for (unsigned i = 0; i < C->getNumOperands(); i++) {
+            path.push_back(i);
+            ops.push_back(strip(cast<Constant>(C->getOperand(i)), path, out));
+            path.pop_back();
+        }
+        if (auto *S = dyn_cast<ConstantStruct>(C)) {
+            return ConstantStruct::get(S->getType(), ops);
+        }
+        if (auto *A = dyn_cast<ConstantArray>(C)) {
+            return ConstantArray::get(A->getType(), ops);
+        }
+        errs() << "macwin: an initializer that cannot be deferred: " << *C << "\n";
+        Failed = true;
+        return C;
+    }
+    void deferInitializers() {
+        Function *ctor = nullptr;
+        IRBuilder<> B(Ctx);
+        std::vector<GlobalVariable *> gs;
+        for (GlobalVariable &G : M.globals()) {
+            if (G.hasInitializer() && !G.getName().starts_with("llvm.")) {
+                gs.push_back(&G);
+            }
+        }
+        for (GlobalVariable *G : gs) {
+            std::vector<unsigned> path;
+            std::vector<std::pair<std::vector<unsigned>, Constant *>> out;
+            Constant *bare = strip(G->getInitializer(), path, out);
+            if (out.empty()) {
+                continue;
+            }
+            G->setInitializer(bare);
+            G->setConstant(false);
+            G->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+            if (!ctor) {
+                ctor = Function::Create(FunctionType::get(Type::getVoidTy(Ctx), false), GlobalValue::InternalLinkage,
+                                        "bt3_window_init", M);
+                ctor->addFnAttr("target-features", "-fp-armv8,-neon");
+                B.SetInsertPoint(BasicBlock::Create(Ctx, "", ctor));
+            }
+            for (auto &[where, value] : out) {
+                std::vector<Value *> idx{B.getInt32(0)};
+                for (unsigned i : where) {
+                    idx.push_back(B.getInt32(i));
+                }
+                B.CreateStore(value, B.CreateInBoundsGEP(G->getValueType(), G, idx), /*isVolatile=*/true);
+            }
+        }
+        if (ctor) {
+            B.CreateRetVoid();
+            appendToGlobalCtors(M, ctor, 101);
+        }
+    }
+
     void linkNames() {
         // `__asm__("Name")` labels (the game gives some declarations their symbol that way): on ELF the label is the
         // symbol C would make, on Mach-O C's symbol has a leading underscore and the label has none. Made ordinary
@@ -657,6 +743,9 @@ struct Window {
                     G.setInitializer(f);
                 }
             }
+        }
+        if (Triple(M.getTargetTriple()).isOSBinFormatELF()) {
+            deferInitializers();
         }
         std::map<std::string, std::string> db;
         if (!Sigs.empty()) {
