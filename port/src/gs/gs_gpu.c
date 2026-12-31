@@ -1298,6 +1298,22 @@ static void vk_frame_end(void) {
     uint32_t n;
 
     GsGpu_TitlePoll();
+#ifdef __ANDROID__
+    {   /* the speed, in game.log, every 5 s */
+        static uint64_t since;
+        static int frames;
+        uint64_t now = SDL_GetTicks();
+        if (since == 0) {
+            since = now;
+        }
+        frames++;
+        if (now - since >= 5000) {
+            fprintf(stderr, "video: %.1f cuadros por segundo\n", frames * 1000.0 / (double)(now - since));
+            since = now;
+            frames = 0;
+        }
+    }
+#endif
     if (sVsyncPending >= 0) {
         vsync_apply(sVsyncPending);
         sVsyncPending = -1;

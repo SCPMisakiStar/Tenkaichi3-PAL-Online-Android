@@ -181,6 +181,7 @@ int __wrap_main(int argc, char **argv) {
    The window model of macOS (port_addr.h). The app's loader reserves 4 GB on a 4 GB boundary and loads this
    library 0x20000000 into it (port/android/probe.c did the same on a phone); the PS2's regions are then mapped
    over that reservation. The game's main() runs on a stack in the window, started by Port_AndroidRun. */
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -221,20 +222,34 @@ __asm__(".text\n.globl Port_CallOnStack\n.p2align 2\nPort_CallOnStack:\n"
         "    stp x29, x30, [sp, #-16]!\n    mov x29, sp\n    mov sp, x1\n    blr x0\n"
         "    mov sp, x29\n    ldp x29, x30, [sp], #16\n    ret\n");
 
-static void game_main(void) {
+/* The game runs on a thread whose stack is in the window. A thread of its own, not a stack switch: Java (which SDL
+   calls from the game's thread, for the window and the controllers) checks a thread's stack pointer against the
+   stack it was started with. */
+static void *game_thread(void *arg) {
+    (void)arg;
+    sGameStackTop = (uint8_t *)__builtin_frame_address(0); /* (above lie the thread library's own data) */
     sResult = main(sArgc, sArgv);
+    return NULL;
 }
 
 __attribute__((visibility("default"))) int Port_AndroidRun(int argc, char **argv) {
+    pthread_attr_t attr;
+    pthread_t th;
+
     sArgc = argc;
     sArgv = argv;
     map(STACK_BASE, STACK_SIZE, "the game's stack");
-    sGameStackTop = (uint8_t *)Port_Ptr(STACK_BASE + STACK_SIZE);
     gPortStage = "the game is running (on its stack in the window)";
     if (getenv("BT3_CRASH_TEST") != NULL) { /* testing the crash report */
         *(volatile int *)Port_Ptr(8) = 0;
     }
-    Port_CallOnStack(game_main, sGameStackTop);
+    pthread_attr_init(&attr);
+    pthread_attr_setstack(&attr, Port_Ptr(STACK_BASE), STACK_SIZE);
+    if (pthread_create(&th, &attr, game_thread, NULL) != 0) {
+        fprintf(stderr, "bt3: cannot start the game thread\n");
+        return 2;
+    }
+    pthread_join(th, NULL);
     return sResult;
 }
 

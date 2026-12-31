@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts the test app together after link_game.py: port/build/android-app is a Gradle project ready to build.
 
-    ANDROID_NDK_HOME=... BT3_SDL3_LIB=... python3 port/android/build_app.py
+    ANDROID_NDK_HOME=... BT3_SDL3=... BT3_SDL3_LIB=... python3 port/android/build_app.py
     gradle -p port/build/android-app assembleDebug"""
 import os, pathlib, shutil, subprocess, zipfile
 
@@ -15,6 +15,9 @@ def main():
     ndk = pathlib.Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64"
     shutil.rmtree(OUT, ignore_errors=True)
     shutil.copytree(ROOT / "port/android/game", OUT)
+    # SDL's Java side, from the same release as the library
+    shutil.copytree(pathlib.Path(os.environ["BT3_SDL3"]) / "android-project/app/src/main/java/org/libsdl/app",
+                    OUT / "app/src/main/java/org/libsdl/app", dirs_exist_ok=True)
     lib = OUT / "app/src/main/jniLibs/arm64-v8a"
     assets = OUT / "app/src/main/assets"
     lib.mkdir(parents=True)

@@ -1,6 +1,6 @@
 /* Loads the game: reserves the 4 GB window, loads libgame.so 0x20000000 into it (probe.c showed both work on a
-   phone), and runs the attract demo fight without picture or sound, to completion, timed. Everything the game
-   prints goes to demo.log. The game ends the process itself (exit), so this runs in a process of its own.
+   phone) and runs it. SDL's activity calls SDL_main here, on its own thread; everything the game prints goes to
+   game.log. The game ends the process itself (exit), so the activity has a process of its own.
    HOST_TEST: under Linux (the library is then linked at its place). */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -17,7 +17,6 @@
 #include <unistd.h>
 #ifdef __ANDROID__
 #include <android/dlext.h>
-#include <jni.h>
 #endif
 
 #define WINDOW_SIZE 0x100000000ull
@@ -33,7 +32,8 @@ static void report_time(void) {
     fflush(stdout);
 }
 
-static int run_demo(const char *files, const char *library) {
+/* demo: the game's attract-demo fight instead of the game; picture: with a window */
+static int run_game(const char *files, const char *library, int demo, int picture) {
     char path[1024];
     void *lib;
     int (*run)(int, char **);
@@ -44,7 +44,7 @@ static int run_demo(const char *files, const char *library) {
     if (chdir(files) != 0) {
         return 1;
     }
-    log = open("demo.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    log = open("game.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     dup2(log, 1);
     dup2(log, 2);
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -60,11 +60,19 @@ static int run_demo(const char *files, const char *library) {
     }
     mkdir("saves", 0755);
     setenv("BT3_SAVES", "saves", 1);
-    setenv("BT3_SETTINGS", "", 1);
-    setenv("BT3_DEMO", "1", 1);
-    setenv("BT3_GS", "none", 1);
-    setenv("BT3_NOSOUND", "1", 1); /* this test has no picture and no sound */
-    setenv("SDL_AUDIO_DRIVER", "dummy", 1); /* (no SDL Java classes in this test app) */
+    setenv("BT3_NOSOUND", "1", 1); /* sound is not ported yet: it ended the first test */
+    setenv("BT3_NOMOVIE", "1", 1);
+    if (demo) {
+        setenv("BT3_DEMO", "1", 1);
+    }
+    if (picture) {
+        setenv("BT3_GS", "gpu", 1);
+        setenv("BT3_GS_THREAD", "0", 1); /* one thread to begin with */
+    } else {
+        setenv("BT3_GS", "none", 1);
+        setenv("BT3_SETTINGS", "", 1);
+        setenv("SDL_AUDIO_DRIVER", "dummy", 1);
+    }
 
 #ifdef __ANDROID__
     {
@@ -99,30 +107,23 @@ static int run_demo(const char *files, const char *library) {
         printf("loader: falta Port_AndroidRun\n");
         return 1;
     }
-    printf("loader: datos cargados, empieza la pelea de demostracion\n");
+    printf("loader: datos cargados, empieza %s\n", demo ? "la pelea de demostracion" : "el juego");
     clock_gettime(CLOCK_MONOTONIC, &sStart);
     atexit(report_time);
     return run(1, argv);
 }
 
 #ifdef __ANDROID__
-/* on a thread the Java machine does not know: the game moves its stack pointer */
-static void *demo_thread(void *files) {
-    exit(run_demo((const char *)files, "libgame.so"));
-}
-
-JNIEXPORT void JNICALL Java_org_bt3_android_GameService_runDemo(JNIEnv *env, jclass cls, jstring jfiles) {
-    static char files[900];
-    const char *s = (*env)->GetStringUTFChars(env, jfiles, NULL);
-    pthread_t th;
-    (void)cls;
-    snprintf(files, sizeof(files), "%s", s);
-    (*env)->ReleaseStringUTFChars(env, jfiles, s);
-    pthread_create(&th, NULL, demo_thread, files);
+/* SDL's activity (GameActivity): argv[1] the app's files folder, argv[2] "jugar" or "demo" */
+__attribute__((visibility("default"))) int SDL_main(int argc, char **argv) {
+    if (argc < 3) {
+        return 1;
+    }
+    exit(run_game(argv[1], "libgame.so", strcmp(argv[2], "demo") == 0, 1));
 }
 #else
 int main(int argc, char **argv) {
     (void)argc;
-    return run_demo(argv[1], argv[2]);
+    return run_game(argv[1], argv[2], 1, 0);
 }
 #endif

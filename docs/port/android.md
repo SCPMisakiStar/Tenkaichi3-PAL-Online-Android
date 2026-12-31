@@ -27,3 +27,11 @@ La instalación con un disco real y la pelea no se han probado.
 
 Falta: imagen y sonido (actividad de SDL), lista de variables del estado (`make_state.py`), reinicio de la app al
 cambiar de idioma o entrar en línea (hoy usa `execv`), controles táctiles, red y rendimiento.
+
+## Stage 5: picture and touch controls
+
+The app's "Jugar" and "Pelea de demostracion" start `GameActivity` (SDL's activity, in the `:game` process), which
+loads `libbt3loader.so` and calls its `SDL_main`. The game runs on its own thread whose stack is in the window
+(`Port_AndroidRun`), drawn with SDL_GPU (Vulkan), without the render thread, sound or videos for now.
+`TouchControls.java` draws a PS2 pad over the picture and gives it to SDL as one more controller. `game.log` has the
+speed every 5 seconds.

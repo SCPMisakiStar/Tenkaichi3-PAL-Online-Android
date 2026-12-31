@@ -36,8 +36,8 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler();
     private final StringBuilder status = new StringBuilder();
     private TextView text;
-    private Button pick, demo;
-    private boolean installing, watching;
+    private Button pick, play, demo;
+    private boolean installing;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -47,7 +47,8 @@ public class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(32, 48, 32, 32);
         pick = button(page, "1. Elegir mi ISO (SLES-54945)");
-        demo = button(page, "2. Probar pelea (sin imagen)");
+        play = button(page, "2. Jugar");
+        demo = button(page, "3. Pelea de demostracion");
         text = new TextView(this);
         text.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(this);
@@ -61,9 +62,11 @@ public class MainActivity extends Activity {
             i.setType("*/*");
             startActivityForResult(i, PICK_ISO);
         });
-        demo.setOnClickListener(v -> startDemo());
+        play.setOnClickListener(v -> start("jugar"));
+        demo.setOnClickListener(v -> start("demo"));
+        play.setEnabled(installed());
         demo.setEnabled(installed());
-        line(installed() ? "Datos instalados. Pulsa el boton 2."
+        line(installed() ? "Datos instalados."
                 : "Libre: " + (getFilesDir().getUsableSpace() >> 20) + " MB. Hacen falta unos 4500 MB.");
     }
 
@@ -96,6 +99,7 @@ public class MainActivity extends Activity {
     private void install(Uri uri) {
         installing = true;
         pick.setEnabled(false);
+        play.setEnabled(false);
         demo.setEnabled(false);
         line("Instalando. Deja la app abierta; puede tardar varios minutos.");
         new Thread(() -> {
@@ -114,6 +118,7 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 installing = false;
                 pick.setEnabled(true);
+                play.setEnabled(installed());
                 demo.setEnabled(installed());
             });
         }).start();
@@ -141,9 +146,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startDemo() {
-        demo.setEnabled(false);
-        pick.setEnabled(false);
+    private void start(String mode) {
         try (InputStream in = getAssets().open("bt3.dat");
              OutputStream out = new FileOutputStream(new File(getFilesDir(), "bt3.dat"))) {
             copy(in, out);
@@ -151,26 +154,19 @@ public class MainActivity extends Activity {
             line("ERROR: " + e.getMessage());
             return;
         }
-        new File(getFilesDir(), "demo.log").delete();
+        new File(getFilesDir(), "game.log").delete();
         new File(getFilesDir(), "bt3_crash.txt").delete();
-        startService(new Intent(this, GameService.class));
-        if (!watching) {
-            watching = true;
-            watch(0);
-        }
+        startActivity(new Intent(this, GameActivity.class).putExtra("mode", mode));
     }
 
-    /** Shows what the game has written, once a second, and how long it has been running. */
-    private void watch(int seconds) {
-        ui.postDelayed(() -> {
-            String log = read("demo.log");
-            text.setText("BT3 Android, prueba 3 - " + (seconds + 1) + " s\n" + named(log));
-            if (log.contains("battle finished") && log.contains("tiempo total")) {
-                watching = false;
-                return;
-            }
-            watch(seconds + 1);
-        }, 1000);
+    /** Back from the game (it ended, or it failed): what it wrote. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        String log = read("game.log");
+        if (!log.isEmpty() && !installing) {
+            text.setText("BT3 Android, prueba 4 - ultima partida:\n" + named(log));
+        }
     }
 
     private long[] addresses;

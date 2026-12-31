@@ -19,7 +19,7 @@ jobs:
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install libclang==18.1.1
       - name: APK
-        run: /tmp/venv/bin/python3 port/android/build_probe.py
+        run: /tmp/venv/bin/python3 port/android/build_probe.py # (stage 1's memory check)
       - uses: actions/upload-artifact@v4
         with:
           name: bt3-probe
@@ -36,7 +36,7 @@ jobs:
       - name: Link the whole game for arm64 (stubs for what is not ported)
         run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/link_game.py
       - name: Test app (game + installer)
-        run: BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/build_app.py
+        run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/build_app.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
