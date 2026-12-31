@@ -523,6 +523,11 @@ static void Port_LoadGameData(void) {
         exe[n - 4] = '\0'; /* Name.exe keeps its list in Name.dat */
     }
     snprintf(path, sizeof(path), "%s.dat", exe);
+#ifdef BT3_WINDOW
+    if (getenv("BT3_DAT") != NULL) { /* Android: the program is the system's app_process; the loader names the list */
+        snprintf(path, sizeof(path), "%s", getenv("BT3_DAT"));
+    }
+#endif
     list = read_file(path, &listSize);
     if (list == NULL) {
         if (gPortDataStripped == 1) {

@@ -1,0 +1,25 @@
+// The test app. port/android/build_app.py copies this project to port/build/android-app and adds the native
+// libraries (jniLibs), the list of the game's data (bt3.dat) and the installer's files (repo.zip).
+plugins {
+    id "com.android.application"
+    id "com.chaquo.python" // runs the PC build's own Python installer on the phone
+}
+
+android {
+    namespace "org.bt3.android"
+    compileSdk 35
+    defaultConfig {
+        applicationId "org.bt3.android"
+        minSdk 29
+        targetSdk 33
+        versionCode 1
+        versionName "0.2"
+        ndk { abiFilters "arm64-v8a" }
+    }
+    // the libraries as files: the loader opens libgame.so by name
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+chaquopy {
+    defaultConfig { version = "3.12" }
+}

@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Puts the test app together after link_game.py: port/build/android-app is a Gradle project ready to build.
+
+    ANDROID_NDK_HOME=... BT3_SDL3_LIB=... python3 port/android/build_app.py
+    gradle -p port/build/android-app assembleDebug"""
+import os, pathlib, shutil, subprocess, zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+GAME, OUT = ROOT / "port/build/android-game", ROOT / "port/build/android-app"
+# what the installer reads of the repository (install_pal.py, map_exe.py, skeleton.py, extract_eu.py)
+INSTALLER = ["port/tools/*.py", "port/tools/pal/*.py", "port/tools/pal/*.json", "port/data/*",
+             "port/src/plat_verify_tab.h", "config/**/*.txt", "config/*.yaml", "src/**/*.c"]
+
+def main():
+    ndk = pathlib.Path(os.environ["ANDROID_NDK_HOME"]) / "toolchains/llvm/prebuilt/linux-x86_64"
+    shutil.rmtree(OUT, ignore_errors=True)
+    shutil.copytree(ROOT / "port/android/game", OUT)
+    lib = OUT / "app/src/main/jniLibs/arm64-v8a"
+    assets = OUT / "app/src/main/assets"
+    lib.mkdir(parents=True)
+    assets.mkdir(parents=True)
+    shutil.copy(GAME / "libgame.so", lib)
+    shutil.copy(pathlib.Path(os.environ["BT3_SDL3_LIB"]) / "libSDL3.so", lib)
+    subprocess.run([str(ndk / "bin/aarch64-linux-android29-clang"), "-shared", "-fPIC", "-O2", "-Wall",
+                    str(ROOT / "port/android/loader.c"), "-o", str(lib / "libbt3loader.so"), "-ldl"], check=True)
+    shutil.copy(GAME / "bt3.dat", assets)
+    with zipfile.ZipFile(assets / "repo.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for pattern in INSTALLER:
+            for f in sorted(ROOT.glob(pattern)):
+                if f.is_file():
+                    z.write(f, f.relative_to(ROOT))
+    print("app project in", OUT)
+
+if __name__ == "__main__":
+    main()

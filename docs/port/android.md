@@ -20,7 +20,10 @@ bibliotecas de PS2. Enlaza, pero nunca se ha ejecutado.
 App de prueba: en GitHub, Actions > Android probe > Run workflow; descarga `bt3-probe`, instala el APK
 y envía una captura. Desinstala la anterior antes de instalar una nueva (la clave de firma cambia).
 
-Falta: app con la actividad de SDL que reserve la ventana y llame a `Port_AndroidRun`, rutas de datos en el móvil,
-extracción de la ISO y relleno de las tablas (`make_dat.py` para ELF), lista de variables del estado
-(`make_state.py`), reinicio de la app al cambiar de idioma o entrar en línea (hoy usa `execv`), controles
-táctiles, red y rendimiento.
+Etapa 4: app `BT3 Android` (`port/android/game`, `build_app.py`). Instala los datos desde la ISO del jugador con el
+mismo `install_pal.py` (Chaquopy) y ejecuta la pelea de demostración sin imagen ni sonido (`loader.c`), con el
+tiempo total. Comprobado en qemu con un disco de ceros: carga, lee los datos, mapea la memoria y ejecuta el juego.
+La instalación con un disco real y la pelea no se han probado.
+
+Falta: imagen y sonido (actividad de SDL), lista de variables del estado (`make_state.py`), reinicio de la app al
+cambiar de idioma o entrar en línea (hoy usa `execv`), controles táctiles, red y rendimiento.

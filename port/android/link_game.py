@@ -14,6 +14,8 @@ os.environ["BT3_CC"] = "android"
 if NDK:
     os.environ["BT3_SYSROOT"] = str(NDK / "sysroot")
 sys.path.insert(0, str(ROOT / "port/tools"))
+sys.path.insert(0, str(ROOT / "port/android"))
+import dat
 import buildkey, elfdata, macwin, portsrc, undefined as u
 
 SRC, OUT = ROOT / "port/android", ROOT / "port/build/android-game"
@@ -21,6 +23,7 @@ SRC, OUT = ROOT / "port/android", ROOT / "port/build/android-game"
 SDL_SRC = pathlib.Path(os.environ["BT3_SDL3"]).resolve()
 SDL_LIB = pathlib.Path(os.environ["BT3_SDL3_LIB"]).resolve()
 IMGUI = ROOT / "port/third_party/imgui"
+HOST_BASE = 0x7020000000
 
 def port_file(f):
     """A port C file, with undefined.py's flags."""
@@ -102,7 +105,11 @@ def main():
     args.write_text("\n".join(str(o) for o in objs))
     link = cc + ["-shared", "-fPIC", f"@{args}", "-x", "c", str(SRC / "fixups.c"), "-x", "none", "-lm", f"-L{SDL_LIB}", "-lSDL3",
                  "-Wl,--defsym=_mh_execute_header=__ehdr_start", "-Wl,--defsym=D_3BE71C=0x3BE71C", "-Wl,-z,defs",
-                 "-Wl,--error-limit=0", "-o", str(OUT / "libgame.so")]
+                 "-Wl,--error-limit=0",
+                 # -Bsymbolic: the game's own names (main among them) stay its own inside the app's process
+                 "-Wl,-Bsymbolic", "-Wl,--strip-debug", f"-Wl,-Map={OUT / 'libgame.map'}",
+                 # host test only: a place on a 4 GB boundary + 0x20000000 (Android: the loader chooses)
+                 *([f"-Wl,--image-base={HOST_BASE:#x}"] if HOST else []), "-o", str(OUT / "libgame.so")]
     r = subprocess.run(link, capture_output=True, text=True)
     need = sorted(set(re.findall(r"undefined symbol: (\S+)", r.stderr)))
     (OUT / "stubs.txt").write_text("\n".join(need) + "\n")
@@ -115,6 +122,7 @@ def main():
         r = subprocess.run(link + ["-x", "c", str(stubs)], capture_output=True, text=True)
     if r.returncode:
         sys.exit("LINK FAILED\n" + "\n".join(r.stderr.splitlines()[:30]))
+    print("bt3.dat:", dat.write(OUT / "libgame.map", OUT / "bt3.dat", HOST_BASE if HOST else 0))
     print(f"libgame.so linked: {len(objs)} objects, {len(need)} symbols still stubs, "
           f"{(OUT / 'libgame.so').stat().st_size >> 20} MB")
     print("stubs outside the PS2 libraries:", " ".join(n for n in need if not n.startswith("func_")) or "none")
