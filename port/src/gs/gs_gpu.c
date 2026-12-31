@@ -32,6 +32,15 @@ extern int Port_AspectMilli(void);
 static SDL_Window *sWindow; /* the shared window (GsDraw_WindowCreate) */
 static SDL_GPUDevice *sDev;
 static SDL_GPUTextureFormat sDepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+static int sDepthClip; /* the device has no depth clamp: every pipeline has to clip in depth instead */
+
+static SDL_GPUGraphicsPipeline *new_pipeline(SDL_GPUGraphicsPipelineCreateInfo *ci) {
+    if (sDepthClip) {
+        ci->rasterizer_state.enable_depth_clip = true;
+    }
+    return SDL_CreateGPUGraphicsPipeline(sDev, ci);
+}
+
 static int sShadowStencil;
 static SDL_GPUShader *sVs, *sFs, *sFsNz, *sFsWb; /* (Nz: gs.frag without its depth output, key bit 23; Wb: and with the glow chain's sampling, bit 25) */
 static SDL_GPUBuffer *sVbuf;
@@ -727,7 +736,7 @@ static int pipeline_create(uint32_t key, int remember) {
     }
     sPipes[sPipeCount].key = key;
     t0 = gpu_now();
-    sPipes[sPipeCount].p = SDL_CreateGPUGraphicsPipeline(sDev, &ci);
+    sPipes[sPipeCount].p = new_pipeline(&ci);
     gGpuPipeNs += gpu_now() - t0;
     {
         extern uint64_t gDrawPipeNs;
@@ -884,6 +893,47 @@ static void vsync_apply(int on) {
 
 /* --- init --------------------------------------------------------------------------------------- */
 
+#ifdef __ANDROID__
+/* SDL's own messages (why a device or a swapchain was refused) into game.log: they only go to logcat otherwise */
+static void SDLCALL sdl_log(void *user, int category, SDL_LogPriority priority, const char *message) {
+    (void)user;
+    (void)category;
+    (void)priority;
+    fprintf(stderr, "sdl: %s\n", message);
+}
+
+/* Phones' graphics chips (Mali) lack features SDL asks for unless told otherwise, none of which the renderer
+   needs. First with all of them; then without. */
+static SDL_GPUDevice *android_device(void) {
+    SDL_PropertiesID props;
+    SDL_GPUDevice *dev;
+
+    SDL_SetLogOutputFunction(sdl_log, NULL);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_VERBOSE);
+    dev = SDL_CreateGPUDevice(SHADER_FORMAT, false, NULL);
+    if (dev != NULL) {
+        return dev;
+    }
+    fprintf(stderr, "bt3: GPU with every feature: %s\n", SDL_GetError());
+    props = SDL_CreateProperties();
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+    dev = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (dev == NULL) {
+        fprintf(stderr, "bt3: GPU without the optional features: %s\n", SDL_GetError());
+    } else {
+        sDepthClip = 1;
+        fprintf(stderr, "bt3: GPU without the optional features\n");
+    }
+    return dev;
+}
+#endif
+
 static int vk_init(void) {
     SDL_GPUBufferCreateInfo bi;
     SDL_GPUTransferBufferCreateInfo ti;
@@ -895,7 +945,14 @@ static int vk_init(void) {
         fprintf(stderr, "bt3: SDL_Init: %s\n", SDL_GetError());
         return 0;
     }
+#ifdef __ANDROID__
+    sDev = android_device();
+    if (sDev == NULL) {
+        return 0;
+    }
+#else
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
+#endif
     sShadowStencil = sDev != NULL && SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
         SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -994,7 +1051,7 @@ static int vk_init(void) {
         ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         ci.target_info.color_target_descriptions = &cd;
         ci.target_info.num_color_targets = 1;
-        sOutlinePipe = vs && fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sOutlinePipe = vs && fs ? new_pipeline(&ci) : NULL;
         if (sOutlinePipe == NULL) {
             fprintf(stderr, "bt3: outline pipeline: %s\n", SDL_GetError());
             return 0;
@@ -1005,7 +1062,7 @@ static int vk_init(void) {
         cd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         cd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
         ci.fragment_shader = fs;
-        sKeyPipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sKeyPipe = fs ? new_pipeline(&ci) : NULL;
         if (sKeyPipe == NULL) {
             fprintf(stderr, "bt3: alpha key pipeline: %s\n", SDL_GetError());
             return 0;
@@ -1015,7 +1072,7 @@ static int vk_init(void) {
         fs = shader(SHADER_CODE(kGradeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
         cd.blend_state.enable_blend = false;
         ci.fragment_shader = fs;
-        sGradePipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sGradePipe = fs ? new_pipeline(&ci) : NULL;
         if (fs) { SDL_ReleaseGPUShader(sDev, fs); }
         if (sGradePipe == NULL) {
             fprintf(stderr, "bt3: look pipeline: %s (the colours stay as they are)\n", SDL_GetError());
@@ -1037,7 +1094,7 @@ static int vk_init(void) {
             ai.target_info.color_target_descriptions = &ad;
             fs = shader(SHADER_CODE(kAvgFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
             ai.fragment_shader = fs;
-            sAvgPipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ai) : NULL;
+            sAvgPipe = fs ? new_pipeline(&ai) : NULL;
             if (fs) { SDL_ReleaseGPUShader(sDev, fs); }
             SDL_zero(si);
             si.min_filter = SDL_GPU_FILTER_LINEAR;

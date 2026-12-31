@@ -2780,6 +2780,10 @@ int GsGpu_Init(void) {
            unless one was asked for by name. */
         GsBackend *other = sb == &sVulkanBackend ? &sGlBackend : &sVulkanBackend;
         sBackend = NULL;
+#ifdef __ANDROID__
+        fprintf(stderr, "bt3: the Vulkan renderer could not start\n");
+        exit(1); /* (OpenGL 3.3 is not on a phone, and going on without a renderer crashes) */
+#endif
         if (api != NULL) {
             return 0;
         }
