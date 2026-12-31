@@ -26,3 +26,9 @@ jobs:
           path: port/build/android/bt3-probe.apk
       - name: Every game source compiles for arm64
         run: BT3_SYSROOT=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot /tmp/venv/bin/python3 port/tools/android_check.py
+      - name: Link the whole game for arm64 (stubs for what is not ported)
+        run: /tmp/venv/bin/python3 port/android/link_game.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt3-link-report
+          path: port/build/android-game/stubs.txt
