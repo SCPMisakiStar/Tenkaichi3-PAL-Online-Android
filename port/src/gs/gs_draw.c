@@ -1562,6 +1562,13 @@ static void put(const GsVertex *v, float x, float y, float s, float t, float q, 
        wins wherever the two are within those steps. (Not past the nearest depth there is.) */
     o->z = (float)(((double)v->z + (depth_frac() ? 0.0 : 0.5 + ((double)v->z + GS_Z_LEAD < (double)zmax ? GS_Z_LEAD : 0.0))) / zmax);
     gsZMax = depth_frac() ? 0.0f : zmax;
+#ifdef __ANDROID__
+    /* The battle's menus draw at Z 0xFFFFFFF0 into a 24-bit depth buffer: 256 times past the nearest depth. A PC
+       clamps that; a phone without depth clamp (Mali) clips it, and the menu was there but not seen. */
+    if (o->z > 1.0f) {
+        o->z = 1.0f;
+    }
+#endif
     o->r = r; o->g = g; o->b = b; o->a = a;
     o->s = s; o->t = t; o->q = q;
 }
