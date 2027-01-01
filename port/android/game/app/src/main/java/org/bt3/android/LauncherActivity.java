@@ -1,18 +1,24 @@
 package org.bt3.android;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -21,6 +27,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -28,12 +35,15 @@ import com.chaquo.python.android.AndroidPlatform;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.text.SimpleDateFormat;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Date;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -239,8 +249,78 @@ public class LauncherActivity extends Activity {
         String log = named(read("game.log"));
         action("COPIAR REGISTRO", !log.isEmpty(), () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                 .setPrimaryClip(ClipData.newPlainText("bt3", log)));
+        action("GUARDAR REGISTRO (.txt)", true, () -> exportLog(false));
+        action("COMPARTIR REGISTRO (.txt)", true, () -> exportLog(true));
         action("PELEA DE DEMOSTRACIÓN", installed() && !installing, () -> start("demo"));
         note(log.isEmpty() ? "Todavía no hay registro." : log);
+    }
+
+    private void keepPrevious(String name, String as) {
+        File from = new File(getFilesDir(), name), to = new File(getFilesDir(), as);
+        to.delete();
+        if (from.exists()) {
+            from.renameTo(to);
+        }
+    }
+
+    /** Writes everything known about the last two sessions to Descargas/BT3, and offers to send the file. */
+    private void exportLog(boolean share) {
+        String name = "bt3-registro-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/BT3");
+        Uri uri;
+        try {
+            uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                throw new IOException("no se pudo crear el archivo");
+            }
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                out.write(report().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException | RuntimeException e) {
+            Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Guardado en Descargas/BT3/" + name, Toast.LENGTH_LONG).show();
+        if (share) {
+            Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri(name, uri));
+            startActivity(Intent.createChooser(send, "Compartir registro"));
+        }
+    }
+
+    private String report() {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        String version = "?";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        StringBuilder s = new StringBuilder();
+        s.append("BT3 Android ").append(version).append('\n')
+                .append("telefono: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(", Android ").append(Build.VERSION.RELEASE).append(", ").append(Build.HARDWARE)
+                .append(", RAM ").append(memory.totalMem >> 20).append(" MB (libre ")
+                .append(memory.availMem >> 20).append(" MB)\n");
+        s.append("\n== ajustes ==\n").append(readAll("bt3_settings.txt"));
+        section(s, "ultima sesion: fallo", "bt3_crash.txt");
+        section(s, "ultima sesion: temperatura", "termico.txt");
+        section(s, "ultima sesion: registro", "game.log");
+        section(s, "sesion anterior: fallo", "crash_prev.txt");
+        section(s, "sesion anterior: temperatura", "termico_prev.txt");
+        section(s, "sesion anterior: registro", "game_prev.log");
+        return s.toString();
+    }
+
+    private void section(StringBuilder s, String title, String file) {
+        String text = readAll(file);
+        if (!text.isEmpty()) {
+            s.append("\n== ").append(title).append(" ==\n").append(named(text));
+        }
     }
 
     private void showDisplay() {
@@ -409,8 +489,9 @@ public class LauncherActivity extends Activity {
             note("ERROR: " + e.getMessage());
             return;
         }
-        new File(getFilesDir(), "game.log").delete();
-        new File(getFilesDir(), "bt3_crash.txt").delete();
+        keepPrevious("game.log", "game_prev.log");
+        keepPrevious("bt3_crash.txt", "crash_prev.txt");
+        keepPrevious("termico.txt", "termico_prev.txt");
         startActivity(new Intent(this, GameActivity.class).putExtra("mode", mode));
     }
 

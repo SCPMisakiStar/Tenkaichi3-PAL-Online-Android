@@ -1,11 +1,25 @@
 package org.bt3.android;
 
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.view.View;
 import android.view.ViewGroup;
 
 import org.libsdl.app.PadBridge;
 import org.libsdl.app.SDLActivity;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /** The game, in SDL's activity, with the touch controls of DragonLR over it. */
 public class GameActivity extends SDLActivity {
@@ -64,8 +78,34 @@ public class GameActivity extends SDLActivity {
         }
     }
 
+    // the phone's heat, every 10 s: a hot phone lowers its clocks, and that looks like the game getting slower
+    private final Handler heat = new Handler(Looper.getMainLooper());
+    private final Runnable heatNote = new Runnable() {
+        @Override
+        public void run() {
+            Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            int tenths = battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+            int status = ((PowerManager) getSystemService(POWER_SERVICE)).getCurrentThermalStatus();
+            String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " bateria " + tenths / 10.0f
+                    + " C, estado termico " + status + " (0 normal, 3 o mas: el telefono se frena)\n";
+            try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "termico.txt"), true)) {
+                out.write(line.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+            }
+            heat.postDelayed(this, 10000);
+        }
+    };
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        heat.removeCallbacks(heatNote);
+        heat.post(heatNote);
+    }
+
     @Override
     protected void onPause() {
+        heat.removeCallbacks(heatNote);
         if (controls != null) {
             controls.releaseForInactiveWindow();
         }

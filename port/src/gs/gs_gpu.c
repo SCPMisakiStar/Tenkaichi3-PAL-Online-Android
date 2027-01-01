@@ -1336,6 +1336,70 @@ static int pipe_no_aux(int p) {
     return sPipes[p].noAux - 1;
 }
 
+#ifdef __ANDROID__
+/* Where a picture's time goes, in game.log every 5 s (averages per picture shown, in ms):
+   juego  from the end of the picture before to this one's list (the game's code, and the renderer's thread waiting)
+   lista  walking the list: vertex programs on the processor, textures, building the draws
+   subir / dibujar / esperaPantalla / mostrar / entregar  the end of the frame (gs_gpu.c)
+   reposo  time the pacer slept (what is left over: near 0 = the phone cannot keep up) */
+static void perf_note(const uint64_t t[5]) {
+    extern uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes;
+    extern unsigned gDrawNewTex, gPortVBlanks;
+    extern unsigned long long gPortSleptNs;
+    static uint64_t since, prevEnd, sum[8], worst, upBytes, texNs, pipeNs;
+    static unsigned long long slept0, prevSlept;
+    static unsigned frames, vblanks0, draws, verts, newTex, over33, over50, over100;
+    uint64_t now = gpu_now(), start = gDrawStartNs != 0 && gDrawStartNs <= t[0] ? gDrawStartNs : t[0], frame;
+
+    if (since == 0) {
+        since = prevEnd = now;
+        vblanks0 = gPortVBlanks;
+        slept0 = prevSlept = gPortSleptNs;
+        return;
+    }
+    frame = now - prevEnd;
+    {
+        uint64_t gap = start > prevEnd ? start - prevEnd : 0, rest = gPortSleptNs - prevSlept;
+        sum[0] += gap > rest ? gap - rest : 0;
+    }
+    sum[1] += t[0] - start;
+    sum[2] += t[1] - t[0];
+    sum[3] += t[2] - t[1];
+    sum[4] += t[3] - t[2];
+    sum[5] += t[4] - t[3];
+    sum[6] += now - t[4];
+    sum[7] += gShowChipNs;
+    prevEnd = now;
+    prevSlept = gPortSleptNs;
+    if (frame > worst) { worst = frame; }
+    over33 += frame > 34000000ull;
+    over50 += frame > 50000000ull;
+    over100 += frame > 100000000ull;
+    upBytes += gDrawUpBytes;
+    texNs += gDrawTexNs;
+    pipeNs += gDrawPipeNs;
+    newTex += gDrawNewTex;
+    draws += gsDrawCount;
+    verts += gsVertCount + gsVuVertCount;
+    frames++;
+    if (now - since >= 5000000000ull) {
+        double secs = (double)(now - since) / 1e9, f = (double)frames * 1e6;
+        fprintf(stderr, "rend: %.1f img/s, velocidad del juego %.0f%%, peor imagen %.0f ms (>34ms %u, >50ms %u, >100ms %u de %u)\n",
+                frames / secs, (gPortVBlanks - vblanks0) / secs * 100.0 / 59.94, (double)worst / 1e6, over33, over50, over100, frames);
+        fprintf(stderr, "rend:   ms por imagen: juego %.1f, lista %.1f, subir %.1f, dibujar %.1f, esperaPantalla %.1f (chip %.1f), mostrar %.1f, entregar %.1f, reposo %.1f\n",
+                sum[0] / f, sum[1] / f, sum[2] / f, sum[3] / f, sum[4] / f, sum[7] / f, sum[5] / f, sum[6] / f, (gPortSleptNs - slept0) / f);
+        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx\n",
+                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE);
+        since = now;
+        vblanks0 = gPortVBlanks;
+        slept0 = gPortSleptNs;
+        memset(sum, 0, sizeof(sum));
+        frames = draws = verts = newTex = over33 = over50 = over100 = 0;
+        worst = upBytes = texNs = pipeNs = 0;
+    }
+}
+#endif
+
 static void vk_frame_end(void) {
     fx_frame();
     SDL_GPUCommandBuffer *cmd;
@@ -1355,22 +1419,6 @@ static void vk_frame_end(void) {
     uint32_t n;
 
     GsGpu_TitlePoll();
-#ifdef __ANDROID__
-    {   /* the speed, in game.log, every 5 s */
-        static uint64_t since;
-        static int frames;
-        uint64_t now = SDL_GetTicks();
-        if (since == 0) {
-            since = now;
-        }
-        frames++;
-        if (now - since >= 5000) {
-            fprintf(stderr, "video: %.1f cuadros por segundo\n", frames * 1000.0 / (double)(now - since));
-            since = now;
-            frames = 0;
-        }
-    }
-#endif
     if (sVsyncPending >= 0) {
         vsync_apply(sVsyncPending);
         sVsyncPending = -1;
@@ -2193,6 +2241,9 @@ static void vk_frame_end(void) {
     }
     show_sim_submit();
     sShowN++;
+#ifdef __ANDROID__
+    perf_note(sEndT);
+#endif
     if (acquired && swap != NULL && best >= 0 && gsTargets[best].cleared) {
         flicker_log(best);
     }
