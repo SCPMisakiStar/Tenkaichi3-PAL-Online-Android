@@ -12,6 +12,9 @@ public final class PadBridge {
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
     };
     private static long added;
+    // what is held now (axes as SDL takes them: the triggers rest at -1)
+    private static final boolean[] held = new boolean[KEYS.length];
+    private static final float[] axes = { 0, 0, 0, 0, -1, -1 };
 
     private PadBridge() {
     }
@@ -32,14 +35,23 @@ public final class PadBridge {
         }
         SDLControllerManager.nativeAddJoystick(DEVICE, "Pantalla", "bt3-touch", 0x1209, 0x0B73, mask, 6, 0x3F, 0,
                 false, false, false, false);
-        SDLControllerManager.onNativeJoy(DEVICE, 4, -1);
-        SDLControllerManager.onNativeJoy(DEVICE, 5, -1);
+        // A controller SDL has just taken in is told what is held; one it already had hears nothing new. (Sending the
+        // triggers' rest here let go of a held L2 / R2 as soon as another button was pressed.)
+        for (int i = 0; i < axes.length; i++) {
+            SDLControllerManager.onNativeJoy(DEVICE, i, axes[i]);
+        }
+        for (int i = 0; i < held.length; i++) {
+            if (held[i]) {
+                SDLControllerManager.onNativePadDown(DEVICE, KEYS[i], 0);
+            }
+        }
     }
 
     public static void button(int button, boolean down) {
         if (button < 0 || button >= KEYS.length || KEYS[button] == 0) {
             return;
         }
+        held[button] = down;
         plugIn();
         if (down) {
             SDLControllerManager.onNativePadDown(DEVICE, KEYS[button], 0);
@@ -50,7 +62,11 @@ public final class PadBridge {
 
     /** value: -32768..32767, as SDL's virtual joysticks take it. */
     public static void axis(int axis, int value) {
+        if (axis < 0 || axis >= axes.length) {
+            return;
+        }
+        axes[axis] = Math.max(-1f, value / 32767f);
         plugIn();
-        SDLControllerManager.onNativeJoy(DEVICE, axis, Math.max(-1f, value / 32767f));
+        SDLControllerManager.onNativeJoy(DEVICE, axis, axes[axis]);
     }
 }
