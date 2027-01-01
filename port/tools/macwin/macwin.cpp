@@ -243,6 +243,25 @@ struct Window {
         return host(B, ptr, false, Host);
     }
 
+    // `p - q` with a 4-byte p and an ordinary q (a parameter or result: see ptr32.py): clang widens both to 64-bit
+    // integers, p by zero extension, so the difference is off by W. After a division by 4 or 16 those high bits land
+    // in the low 32 (W / 16 is 0 mod 2^32 only when W is a multiple of 64 GB, as macOS's 1 TB is and an address the
+    // Android loader picks need not be): a DMA tag made from the length lost its id and cut the frame's draw list.
+    // The ordinary pointer is taken as a game address too.
+    void fixMixedDifference(IRBuilder<> &B, Instruction *I) {
+        auto *x = dyn_cast<PtrToIntInst>(I->getOperand(0));
+        auto *y = dyn_cast<PtrToIntInst>(I->getOperand(1));
+        if (!x || !y || !I->getType()->isIntegerTy(64)) {
+            return;
+        }
+        bool xGame = x->getPointerAddressSpace() == GAME, yGame = y->getPointerAddressSpace() == GAME;
+        if (xGame == yGame) {
+            return;
+        }
+        PtrToIntInst *h = xGame ? y : x;
+        I->setOperand(xGame ? 1 : 0, B.CreatePtrToInt(game(B, h->getPointerOperand()), I->getType()));
+    }
+
     void fixFunction(Function &F) {
         std::vector<Instruction *> work;
         for (Instruction &I : instructions(F)) {
@@ -272,6 +291,8 @@ struct Window {
                     AC->replaceAllUsesWith(R);
                     AC->eraseFromParent();
                 }
+            } else if (I->getOpcode() == Instruction::Sub) {
+                fixMixedDifference(B, I);
             } else if (auto *IP = dyn_cast<IntToPtrInst>(I)) {
                 // the game's code: a 32-bit value made into an ordinary pointer is a game address
                 Value *v = IP->getOperand(0);

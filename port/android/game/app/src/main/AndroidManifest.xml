@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:glEsVersion="0x00020000" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- online play: the game's own UDP sockets (port/src/gs/net.c) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="BT3 Android" android:extractNativeLibs="true">
         <activity android:name=".LauncherActivity" android:exported="true" android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
