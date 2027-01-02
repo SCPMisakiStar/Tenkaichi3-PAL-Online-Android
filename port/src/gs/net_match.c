@@ -205,6 +205,55 @@ static int http_post_native(const char *url, const char *json, const char *const
     if (ses != NULL) { WinHttpCloseHandle(ses); }
     return ok;
 }
+#elif defined(__ANDROID__)
+/* Android: no curl, neither library nor program. The app's own HTTPS (GameActivity.httpRequest, Java), over JNI. */
+#include <jni.h>
+
+static int http_post_native(const char *url, const char *json, const char *const *headers, char *out, size_t size) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity;
+    char head[512];
+    int n = 0;
+
+    if (env == NULL || (*env)->PushLocalFrame(env, 16) != 0) { /* (a thread of ours: nothing frees references for it) */
+        return 0;
+    }
+    head[0] = '\0';
+    for (; headers != NULL && *headers != NULL; headers++) {
+        SDL_strlcat(head, *headers, sizeof(head));
+        SDL_strlcat(head, "\n", sizeof(head));
+    }
+    activity = (jobject)SDL_GetAndroidActivity();
+    if (activity != NULL) {
+        jclass cls = (*env)->GetObjectClass(env, activity);
+        jmethodID ask = (*env)->GetStaticMethodID(env, cls, "httpRequest", "(Ljava/lang/String;[BLjava/lang/String;)[B");
+        if (ask != NULL) {
+            jstring jurl = (*env)->NewStringUTF(env, url), jhead = (*env)->NewStringUTF(env, head);
+            jbyteArray body = NULL, answer;
+            if (json != NULL) { /* (bytes: a player's name need not be what NewStringUTF takes) */
+                jsize len = (jsize)SDL_strlen(json);
+                body = (*env)->NewByteArray(env, len);
+                if (body != NULL) {
+                    (*env)->SetByteArrayRegion(env, body, 0, len, (const jbyte *)json);
+                }
+            }
+            answer = (jbyteArray)(*env)->CallStaticObjectMethod(env, cls, ask, jurl, body, jhead);
+            if (!(*env)->ExceptionCheck(env) && answer != NULL) {
+                n = (int)(*env)->GetArrayLength(env, answer);
+                if (n > (int)size - 1) {
+                    n = (int)size - 1;
+                }
+                (*env)->GetByteArrayRegion(env, answer, 0, n, (jbyte *)out);
+                out[n] = '\0';
+            }
+        }
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return n > 0;
+}
 #else
 /* Linux: the system's curl library, if it is there (it nearly always is), loaded when first needed. */
 static int http_post_native(const char *url, const char *json, const char *const *headers, char *out, size_t size) {

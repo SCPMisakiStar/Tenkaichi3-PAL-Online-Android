@@ -151,7 +151,12 @@ __attribute__((constructor(101))) static void crash_init(void) {
     AddVectoredExceptionHandler(1, on_crash);
 }
 #else
+#ifdef __ANDROID__ /* bionic has execinfo only from Android 13: the report goes without the backtrace for now */
+#define backtrace(frames, n) 0
+#define backtrace_symbols_fd(frames, n, fd) ((void)0)
+#else
 #include <execinfo.h>
+#endif
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
@@ -184,12 +189,104 @@ static void put_hex(int fd, unsigned long long v) {
 }
 #endif
 
+#ifdef BT3_WINDOW
+/* Android: where it happened, without the C library's backtrace (bionic has it only from Android 13). Addresses in
+   the game's library are written as "@+0x..." (offsets): the app names them with its list of the library's symbols.
+   The calls are followed through the frame pointers. */
+#include "port_addr.h"
+#include <dlfcn.h>
+#include <sys/prctl.h>
+#include <ucontext.h>
+static void *sFault;
+static ucontext_t *sCtx;
+static void put_hex(int fd, unsigned long long v) {
+    char b[19];
+    int i, n = 2;
+    b[0] = '0';
+    b[1] = 'x';
+    for (i = 60; i >= 0; i -= 4) {
+        if (n > 2 || ((v >> i) & 15) != 0 || i == 0) {
+            b[n++] = "0123456789abcdef"[(v >> i) & 15];
+        }
+    }
+    b[n] = '\0';
+    put(fd, b);
+}
+
+static void put_code(int fd, const char *label, uintptr_t at) {
+    Dl_info di, self;
+    put(fd, label);
+    if (dladdr((void *)at, &di) != 0 && di.dli_fname != NULL && dladdr((void *)put_code, &self) != 0) {
+        if (di.dli_fbase == self.dli_fbase) {
+            put(fd, "@+");
+        } else {
+            const char *slash = strrchr(di.dli_fname, '/');
+            put(fd, slash != NULL ? slash + 1 : di.dli_fname);
+            put(fd, "+");
+        }
+        put_hex(fd, at - (uintptr_t)di.dli_fbase);
+    } else {
+        put_hex(fd, at);
+    }
+    put(fd, "\n");
+}
+
+static void put_where(int fd) {
+    char thread[17] = {0};
+    uintptr_t fp, window = PORT_WINDOW;
+    int i;
+
+    prctl(PR_GET_NAME, thread, 0, 0, 0);
+    put(fd, "\nthread ");
+    put(fd, thread);
+    put(fd, "\naddress ");
+    put_hex(fd, (uintptr_t)sFault);
+    if ((uintptr_t)sFault - window < 0x100000000ull) {
+        put(fd, " (game address ");
+        put_hex(fd, (uintptr_t)sFault - window);
+        put(fd, ")");
+    }
+    put(fd, "\nwindow ");
+    put_hex(fd, window);
+    put(fd, "\n");
+    if (sCtx == NULL) {
+        return;
+    }
+    put_code(fd, "pc ", (uintptr_t)sCtx->uc_mcontext.pc);
+    put_code(fd, "lr ", (uintptr_t)sCtx->uc_mcontext.regs[30]);
+    for (i = 0; i < 9; i++) {
+        put(fd, "x");
+        put(fd, (const char[]){(char)('0' + i), ' ', 0});
+        put_hex(fd, sCtx->uc_mcontext.regs[i]);
+        put(fd, i % 3 == 2 ? "\n" : "  ");
+    }
+    put(fd, "calls:\n");
+    fp = (uintptr_t)sCtx->uc_mcontext.regs[29];
+    for (i = 0; i < 24 && fp != 0 && (fp & 7) == 0; i++) {
+        const uintptr_t *f = (const uintptr_t *)fp;
+        put_code(fd, "  ", f[1]);
+        if (f[0] <= fp || f[0] - fp > 0x1000000) {
+            break;
+        }
+        fp = f[0];
+    }
+}
+#endif
+
 static void on_crash(int sig) {
     void *frames[48];
     int n = backtrace(frames, 48), fd = open("bt3_crash.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644), k;
     const char *name = sig == SIGSEGV ? "SIGSEGV (bad memory access)" : sig == SIGFPE ? "SIGFPE (arithmetic)" :
                        sig == SIGILL ? "SIGILL (bad instruction)" : sig == SIGBUS ? "SIGBUS" : "SIGABRT";
 
+#ifdef BT3_WINDOW
+    {   /* one report: a fault while writing it, or the abort that follows, must not start over */
+        static const int all[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS, SIGABRT};
+        for (k = 0; k < 5; k++) {
+            signal(all[k], SIG_DFL);
+        }
+    }
+#endif
     for (k = 0; k < 2; k++) {
         int out = k == 0 ? 2 : fd;
         if (out < 0) {
@@ -224,6 +321,9 @@ static void on_crash(int sig) {
             }
         }
 #endif
+#ifdef BT3_WINDOW
+        put_where(out);
+#endif
         put(out, "\nbacktrace (innermost first):\n");
         backtrace_symbols_fd(frames, n, out);
     }
@@ -235,7 +335,7 @@ static void on_crash(int sig) {
     raise(sig);
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_WINDOW)
 static void on_crash_info(int sig, siginfo_t *si, void *ctx) {
     sCtx = (ucontext_t *)ctx;
     sFault = si->si_addr;
@@ -248,7 +348,7 @@ __attribute__((constructor)) static void crash_init(void) {
     unsigned i;
 
     for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(BT3_WINDOW)
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
         sa.sa_sigaction = on_crash_info;

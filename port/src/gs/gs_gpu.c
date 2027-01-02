@@ -32,6 +32,15 @@ extern int Port_AspectMilli(void);
 static SDL_Window *sWindow; /* the shared window (GsDraw_WindowCreate) */
 static SDL_GPUDevice *sDev;
 static SDL_GPUTextureFormat sDepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+static int sDepthClip; /* the device has no depth clamp: every pipeline has to clip in depth instead */
+
+static SDL_GPUGraphicsPipeline *new_pipeline(SDL_GPUGraphicsPipelineCreateInfo *ci) {
+    if (sDepthClip) {
+        ci->rasterizer_state.enable_depth_clip = true;
+    }
+    return SDL_CreateGPUGraphicsPipeline(sDev, ci);
+}
+
 static int sShadowStencil;
 static SDL_GPUShader *sVs, *sFs, *sFsNz, *sFsWb; /* (Nz: gs.frag without its depth output, key bit 23; Wb: and with the glow chain's sampling, bit 25) */
 static SDL_GPUBuffer *sVbuf;
@@ -727,7 +736,7 @@ static int pipeline_create(uint32_t key, int remember) {
     }
     sPipes[sPipeCount].key = key;
     t0 = gpu_now();
-    sPipes[sPipeCount].p = SDL_CreateGPUGraphicsPipeline(sDev, &ci);
+    sPipes[sPipeCount].p = new_pipeline(&ci);
     gGpuPipeNs += gpu_now() - t0;
     {
         extern uint64_t gDrawPipeNs;
@@ -884,6 +893,47 @@ static void vsync_apply(int on) {
 
 /* --- init --------------------------------------------------------------------------------------- */
 
+#ifdef __ANDROID__
+/* SDL's own messages (why a device or a swapchain was refused) into game.log: they only go to logcat otherwise */
+static void SDLCALL sdl_log(void *user, int category, SDL_LogPriority priority, const char *message) {
+    (void)user;
+    (void)category;
+    (void)priority;
+    fprintf(stderr, "sdl: %s\n", message);
+}
+
+/* Phones' graphics chips (Mali) lack features SDL asks for unless told otherwise, none of which the renderer
+   needs. First with all of them; then without. */
+static SDL_GPUDevice *android_device(void) {
+    SDL_PropertiesID props;
+    SDL_GPUDevice *dev;
+
+    SDL_SetLogOutputFunction(sdl_log, NULL);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_GPU, SDL_LOG_PRIORITY_VERBOSE);
+    dev = SDL_CreateGPUDevice(SHADER_FORMAT, false, NULL);
+    if (dev != NULL) {
+        return dev;
+    }
+    fprintf(stderr, "bt3: GPU with every feature: %s\n", SDL_GetError());
+    props = SDL_CreateProperties();
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+    dev = SDL_CreateGPUDeviceWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (dev == NULL) {
+        fprintf(stderr, "bt3: GPU without the optional features: %s\n", SDL_GetError());
+    } else {
+        sDepthClip = 1;
+        fprintf(stderr, "bt3: GPU without the optional features\n");
+    }
+    return dev;
+}
+#endif
+
 static int vk_init(void) {
     SDL_GPUBufferCreateInfo bi;
     SDL_GPUTransferBufferCreateInfo ti;
@@ -895,7 +945,14 @@ static int vk_init(void) {
         fprintf(stderr, "bt3: SDL_Init: %s\n", SDL_GetError());
         return 0;
     }
+#ifdef __ANDROID__
+    sDev = android_device();
+    if (sDev == NULL) {
+        return 0;
+    }
+#else
     sDev = SDL_CreateGPUDevice(SHADER_FORMAT, getenv("BT3_GPU_DEBUG") != NULL, NULL);
+#endif
     sShadowStencil = sDev != NULL && SDL_GPUTextureSupportsFormat(sDev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT,
         SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     sDepthFormat = sShadowStencil ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT : SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -994,7 +1051,7 @@ static int vk_init(void) {
         ci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         ci.target_info.color_target_descriptions = &cd;
         ci.target_info.num_color_targets = 1;
-        sOutlinePipe = vs && fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sOutlinePipe = vs && fs ? new_pipeline(&ci) : NULL;
         if (sOutlinePipe == NULL) {
             fprintf(stderr, "bt3: outline pipeline: %s\n", SDL_GetError());
             return 0;
@@ -1005,7 +1062,7 @@ static int vk_init(void) {
         cd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
         cd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
         ci.fragment_shader = fs;
-        sKeyPipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sKeyPipe = fs ? new_pipeline(&ci) : NULL;
         if (sKeyPipe == NULL) {
             fprintf(stderr, "bt3: alpha key pipeline: %s\n", SDL_GetError());
             return 0;
@@ -1015,7 +1072,7 @@ static int vk_init(void) {
         fs = shader(SHADER_CODE(kGradeFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
         cd.blend_state.enable_blend = false;
         ci.fragment_shader = fs;
-        sGradePipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ci) : NULL;
+        sGradePipe = fs ? new_pipeline(&ci) : NULL;
         if (fs) { SDL_ReleaseGPUShader(sDev, fs); }
         if (sGradePipe == NULL) {
             fprintf(stderr, "bt3: look pipeline: %s (the colours stay as they are)\n", SDL_GetError());
@@ -1037,7 +1094,7 @@ static int vk_init(void) {
             ai.target_info.color_target_descriptions = &ad;
             fs = shader(SHADER_CODE(kAvgFrag), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
             ai.fragment_shader = fs;
-            sAvgPipe = fs ? SDL_CreateGPUGraphicsPipeline(sDev, &ai) : NULL;
+            sAvgPipe = fs ? new_pipeline(&ai) : NULL;
             if (fs) { SDL_ReleaseGPUShader(sDev, fs); }
             SDL_zero(si);
             si.min_filter = SDL_GPU_FILTER_LINEAR;
@@ -1278,6 +1335,76 @@ static int pipe_no_aux(int p) {
     }
     return sPipes[p].noAux - 1;
 }
+
+static unsigned gPasses; /* the draws' render passes, for the log */
+static unsigned long long gPassPixels; /* and the pixels they load and store */
+static unsigned gDateShared; /* alpha copies left out (gpu_date_share), for the log */
+#ifdef __ANDROID__
+/* Where a picture's time goes, in game.log every 5 s (averages per picture shown, in ms):
+   juego  from the end of the picture before to this one's list (the game's code, and the renderer's thread waiting)
+   lista  walking the list: vertex programs on the processor, textures, building the draws
+   subir / dibujar / esperaPantalla / mostrar / entregar  the end of the frame (gs_gpu.c)
+   reposo  time the pacer slept before this picture (near 0 = the phone cannot keep up) */
+static void perf_note(const uint64_t t[5]) {
+    extern uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes;
+    extern unsigned gDrawNewTex, gPortVBlanks, gDrawStageHits;
+    extern unsigned long long gPortSleptNs;
+    static uint64_t since, prevEnd, sum[8], worst, upBytes, texNs, pipeNs;
+    static unsigned long long slept;
+    static unsigned frames, vblanks0, draws, verts, newTex, over33, over50, over100;
+    uint64_t now = gpu_now(), start = gDrawStartNs != 0 && gDrawStartNs <= t[0] ? gDrawStartNs : t[0], frame;
+
+    if (since == 0) {
+        since = prevEnd = now;
+        vblanks0 = gPortVBlanks;
+                return;
+    }
+    frame = now - prevEnd;
+    {
+        uint64_t gap = start > prevEnd ? start - prevEnd : 0, rest = gPortSleptNs; /* (since the last list) */
+        slept += rest;
+        sum[0] += gap > rest ? gap - rest : 0;
+    }
+    sum[1] += t[0] - start;
+    sum[2] += t[1] - t[0];
+    sum[3] += t[2] - t[1];
+    sum[4] += t[3] - t[2];
+    sum[5] += t[4] - t[3];
+    sum[6] += now - t[4];
+    sum[7] += gShowChipNs;
+    prevEnd = now;
+    if (frame > worst) { worst = frame; }
+    over33 += frame > 34000000ull;
+    over50 += frame > 50000000ull;
+    over100 += frame > 100000000ull;
+    upBytes += gDrawUpBytes;
+    texNs += gDrawTexNs;
+    pipeNs += gDrawPipeNs;
+    newTex += gDrawNewTex;
+    draws += gsDrawCount;
+    verts += gsVertCount + gsVuVertCount;
+    frames++;
+    if (now - since >= 5000000000ull) {
+        double secs = (double)(now - since) / 1e9, f = (double)frames * 1e6;
+        fprintf(stderr, "rend: %.1f img/s, velocidad del juego %.0f%%, peor imagen %.0f ms (>34ms %u, >50ms %u, >100ms %u de %u)\n",
+                frames / secs, (gPortVBlanks - vblanks0) / secs * 100.0 / 59.94, (double)worst / 1e6, over33, over50, over100, frames);
+        fprintf(stderr, "rend:   ms por imagen: juego %.1f, lista %.1f, subir %.1f, dibujar %.1f, esperaPantalla %.1f (chip %.1f), mostrar %.1f, entregar %.1f, reposo %.1f\n",
+                sum[0] / f, sum[1] / f, sum[2] / f, sum[3] / f, sum[4] / f, sum[7] / f, sum[5] / f, sum[6] / f, slept / f);
+        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u, copias de alfa ahorradas %u, pases %u (%.1f Mpx)\n",
+                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames, gDateShared / frames,
+                gPasses / frames, (double)gPassPixels / frames / 1e6);
+        gDateShared = gPasses = 0;
+        gPassPixels = 0;
+        gDrawStageHits = 0;
+        since = now;
+        vblanks0 = gPortVBlanks;
+        slept = 0;
+        memset(sum, 0, sizeof(sum));
+        frames = draws = verts = newTex = over33 = over50 = over100 = 0;
+        worst = upBytes = texNs = pipeNs = 0;
+    }
+}
+#endif
 
 static void vk_frame_end(void) {
     fx_frame();
@@ -1536,6 +1663,24 @@ static void vk_frame_end(void) {
     if (aux_plan_on()) {
         aux_plan();
     }
+    int dateTgt = -1, dateRect[4] = {0, 0, 0, 0}; /* the buffer and part the copy holds, made for the stage's layers */
+    /* A target is 1024 x 1024 GS pixels and the picture 512 x 448 of it; a phone's GPU loads and stores every tile of
+       a pass's render area, and a fight frame has dozens of passes. Those that load what is there are limited to the
+       corner that holds every scissor of the target's draws (in 64s, more than a tile): nothing is drawn outside it,
+       so the picture is the same. DragonLR's (needs patches/sdl-*.patch); the setting "gpu_render_area" = 0 is off. */
+    int areaW[MAX_TARGETS] = {0}, areaH[MAX_TARGETS] = {0};
+    static int areaOn = -1;
+    if (areaOn < 0) {
+        extern int Port_Setting(const char *name, int def);
+        areaOn = Port_Setting("gpu_render_area", 1) != 0;
+    }
+    for (n = 0; n < gsDrawCount; n++) {
+        const GsDraw *d = &gsDraws[n];
+        if (d->native == 0 && d->target < MAX_TARGETS) {
+            if (d->scissor[0] + d->scissor[2] > areaW[d->target]) { areaW[d->target] = d->scissor[0] + d->scissor[2]; }
+            if (d->scissor[1] + d->scissor[3] > areaH[d->target]) { areaH[d->target] = d->scissor[1] + d->scissor[3]; }
+        }
+    }
     for (n = 0; n < gsDrawCount; n++) {
         const GsDraw *d = &gsDraws[n];
         SDL_GPUBufferBinding vb;
@@ -1567,9 +1712,23 @@ static void vk_frame_end(void) {
             continue;
         }
         if (d->native == 5) { /* the alpha bytes as they are now, for the draws that test them (TEST.DATE) */
+            /* The setting "gpu_date_share" (DragonLR's): each copy ends the render pass, which is dear on a phone. A
+               run drawn by vertex programs takes the copy an earlier such run made of the same buffer, if that
+               covers it. It then does not see what was drawn in between, so the stage can differ in places. */
+            static int share = -1;
+            int shareable = n + 1 < gsDrawCount && gsDraws[n + 1].vu;
             SDL_GPUCopyPass *cp;
             SDL_GPUTextureLocation from, to;
             int rx, ry, rw, rh;
+            if (share < 0) {
+                extern int Port_Setting(const char *name, int def);
+                share = Port_Setting("gpu_date_share", 0) != 0;
+            }
+            if (share && shareable && dateTgt == (int)d->target && GsDraw_DateRegion(n, &rx, &ry, &rw, &rh) &&
+                rx >= dateRect[0] && ry >= dateRect[1] && rx + rw <= dateRect[2] && ry + rh <= dateRect[3]) {
+                gDateShared++;
+                continue; /* (the pass goes on) */
+            }
             if (pass != NULL) {
                 SDL_EndGPURenderPass(pass);
                 pass = NULL;
@@ -1581,6 +1740,8 @@ static void vk_frame_end(void) {
             if (!GsDraw_DateRegion(n, &rx, &ry, &rw, &rh)) { /* only what the draws that follow read (gs_draw.c) */
                 continue;
             }
+            dateTgt = shareable ? (int)d->target : -1;
+            dateRect[0] = rx, dateRect[1] = ry, dateRect[2] = rx + rw, dateRect[3] = ry + rh;
             cp = SDL_BeginGPUCopyPass(cmd);
             SDL_zero(from);
             SDL_zero(to);
@@ -1642,6 +1803,7 @@ static void vk_frame_end(void) {
             cts[1] = cts[0];
             cts[1].texture = sTgAux[d->target];
             pass = SDL_BeginGPURenderPass(cmd, cts, 2, NULL);
+            gPasses++; gPassPixels += (unsigned long long)(GS_W * SCALE) * (unsigned long long)(GS_H * SCALE);
             SDL_BindGPUGraphicsPipeline(pass, sPipes[d->pipeline].p);
             bc.r = bc.g = bc.b = bc.a = d->blendc;
             SDL_SetGPUBlendConstants(pass, bc);
@@ -1818,6 +1980,7 @@ static void vk_frame_end(void) {
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
                 pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                gPasses++; gPassPixels += (unsigned long long)(GS_W * SCALE) * (unsigned long long)(GS_H * SCALE);
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
@@ -1859,7 +2022,22 @@ static void vk_frame_end(void) {
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             gsTargets[d->target].cleared = 1;
             cts[0] = ct;
-            pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+            {
+                int w = GS_W * SCALE, h = GS_H * SCALE;
+                int limit = areaOn && ct.load_op == SDL_GPU_LOADOP_LOAD && d->target < MAX_TARGETS &&
+                            areaW[d->target] > 0 && areaH[d->target] > 0;
+                if (limit) {
+                    char area[32];
+                    if (((areaW[d->target] + 63) & ~63) < w) { w = (areaW[d->target] + 63) & ~63; }
+                    if (((areaH[d->target] + 63) & ~63) < h) { h = (areaH[d->target] + 63) & ~63; }
+                    snprintf(area, sizeof(area), "%dx%d", w, h);
+                    SDL_SetHint("BT3_VULKAN_RENDER_AREA", area);
+                }
+                pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                if (limit) { SDL_ResetHint("BT3_VULKAN_RENDER_AREA"); }
+                gPasses++;
+                gPassPixels += (unsigned long long)w * (unsigned long long)h;
+            }
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
@@ -2120,6 +2298,9 @@ static void vk_frame_end(void) {
     }
     show_sim_submit();
     sShowN++;
+#ifdef __ANDROID__
+    perf_note(sEndT);
+#endif
     if (acquired && swap != NULL && best >= 0 && gsTargets[best].cleared) {
         flicker_log(best);
     }

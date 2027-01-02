@@ -34,9 +34,13 @@
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
 #define MA_NO_RESOURCE_MANAGER
+#ifdef __ANDROID__
+#define MA_NO_DEVICE_IO /* one audio device, SDL's: miniaudio only decodes and mixes (as DragonLR does) */
+#endif
 #define MA_IMPLEMENTATION
 #include "../../third_party/miniaudio/miniaudio.h"
 
+#include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,15 +81,74 @@ static float native_lift(void) {
    port leaves with exit() while that thread still runs, and on Windows the C library closes every open file in
    exit(): the thread would read a song from a closed file in the moment before the process is gone. (Stopped, not
    freed: the game's thread may still ask after a stream until then.) */
+#ifdef __ANDROID__
+static SDL_AudioStream *sOut; /* the engine's mix, into the game's device */
+
+static void SDLCALL pull(void *user, SDL_AudioStream *stream, int more, int total) {
+    float frames[512 * 2];
+    (void)user;
+    (void)total;
+    while (more > 0) {
+        ma_uint64 got = 0;
+        ma_engine_read_pcm_frames(&sEngine, frames, 512, &got);
+        if (got == 0) {
+            break;
+        }
+        SDL_PutAudioStreamData(stream, frames, (int)(got * 2 * sizeof(float)));
+        more -= (int)(got * 2 * sizeof(float));
+    }
+}
+
+static int engine_start(void) {
+    extern SDL_AudioDeviceID Port_AudioDevice(void); /* gs/snd_adx.c */
+    SDL_AudioDeviceID dev = Port_AudioDevice();
+    ma_engine_config config = ma_engine_config_init();
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, 48000};
+
+    if (dev == 0) {
+        return 0;
+    }
+    config.noDevice = MA_TRUE;
+    config.channels = 2;
+    config.sampleRate = 48000;
+    if (ma_engine_init(&config, &sEngine) != MA_SUCCESS) {
+        return 0;
+    }
+    sOut = SDL_CreateAudioStream(&spec, NULL);
+    if (sOut == NULL || !SDL_SetAudioStreamGetCallback(sOut, pull, NULL) || !SDL_BindAudioStream(dev, sOut)) {
+        fprintf(stderr, "bt3: sound: %s\n", SDL_GetError());
+        SDL_DestroyAudioStream(sOut);
+        sOut = NULL;
+        ma_engine_uninit(&sEngine);
+        return 0;
+    }
+    return 1;
+}
+
+static void engine_stop(void) {
+    if (sEngineState == 1) {
+        SDL_DestroyAudioStream(sOut); /* (waits for the callback to be out) */
+    }
+}
+#else
+static int engine_start(void) {
+    return ma_engine_init(NULL, &sEngine) == MA_SUCCESS;
+}
+
 static void engine_stop(void) {
     if (sEngineState == 1) {
         ma_engine_stop(&sEngine);
     }
 }
+#endif
 /* The engine, made the first time a native stream starts (so a run without one never touches a device here). */
 static int engine(void) {
     if (sEngineState == 0) {
-        if (ma_engine_init(NULL, &sEngine) == MA_SUCCESS) {
+        if (getenv("BT3_NOSOUND") != NULL) { /* (as for the game's other sound, gs/snd_adx.c) */
+            sEngineState = -1;
+            return 0;
+        }
+        if (engine_start()) {
             sEngineState = 1;
             atexit(engine_stop);
             fprintf(stderr, "bt3: sound: miniaudio %s (%u Hz), gain x%.2f\n", ma_version_string(), ma_engine_get_sample_rate(&sEngine), native_lift());

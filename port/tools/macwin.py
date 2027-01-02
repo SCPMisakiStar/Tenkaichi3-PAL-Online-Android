@@ -2,10 +2,10 @@
 (port/tools/macwin/macwin.cpp, an LLVM pass plugin built here on first use with Homebrew's LLVM) to an .ll file in
 place. See the top of macwin.cpp."""
 import os, pathlib, re, subprocess
-from toolchain import ROOT, llvm
+from toolchain import ROOT, llvm, MAC
 
 SRC = ROOT / "port/tools/macwin/macwin.cpp"
-PLUGIN = ROOT / "port/build/macwin.dylib"
+PLUGIN = ROOT / ("port/build/macwin.dylib" if MAC else "port/build/macwin.so")
 # clang writes a plain bitcast between a 4-byte and an ordinary pointer in a conditional expression that mixes the
 # two, which the IR reader rejects (irfix.py does the same fix for the Linux and Windows builds)
 BITCAST = re.compile(r'^(\s*%[\w.$-]+ = )bitcast (ptr(?: addrspace\(27[12]\))? \S+) to (ptr(?: addrspace\(27[12]\))?)(?=,|$)', re.M)
@@ -15,8 +15,9 @@ def plugin():
         return PLUGIN
     flags = subprocess.run([llvm("llvm-config"), "--cxxflags", "--ldflags"], capture_output=True, text=True, check=True).stdout.split()
     PLUGIN.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([llvm("clang++"), "-shared", "-fPIC", "-O2", "-isysroot", subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip(),
-                    "-undefined", "dynamic_lookup", str(SRC), "-o", str(PLUGIN)] + flags, check=True)
+    host = ["-isysroot", subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip(),
+            "-undefined", "dynamic_lookup"] if MAC else []
+    subprocess.run([llvm("clang++"), "-shared", "-fPIC", "-O2"] + host + [str(SRC), "-o", str(PLUGIN)] + flags, check=True)
     return PLUGIN
 
 # GNU ld's --wrap and --defsym of link.py's `common` flags, applied by the pass (ld64 has neither)

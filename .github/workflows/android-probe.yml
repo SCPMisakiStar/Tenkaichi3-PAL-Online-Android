@@ -1,0 +1,72 @@
+name: Android probe
+on:
+  workflow_dispatch:
+  push:
+    paths: ['port/android/**', 'port/tools/**', '.github/workflows/android-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 llvm-20 llvm-20-dev lld-20 glslang-tools
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install libclang==18.1.1
+      - name: APK
+        run: /tmp/venv/bin/python3 port/android/build_probe.py # (stage 1's memory check)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt3-probe
+          path: port/build/android/bt3-probe.apk
+      - name: Every game source compiles for arm64
+        run: BT3_SYSROOT=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot /tmp/venv/bin/python3 port/tools/android_check.py
+      - name: SDL3 for Android
+        run: |
+          git clone -q --depth 1 --branch release-3.4.12 https://github.com/libsdl-org/SDL /tmp/SDL
+          patch -p1 --forward --fuzz=0 -d /tmp/SDL -i "$PWD/port/android/patches/sdl-3.4.12-bt3-vulkan.patch"
+          cmake -S /tmp/SDL -B /tmp/sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DSDL_SHARED=ON -DSDL_STATIC=OFF
+          cmake --build /tmp/sdl-build
+      - name: Link the whole game for arm64 (stubs for what is not ported)
+        env:
+          # the release's key for the matchmaking service (port/matchmaking/README.md); without the secret: no key
+          BT3_BUILD_KEY: ${{ secrets.BT3_BUILD_KEY }}
+        run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/link_game.py
+      - name: Test app (game + installer)
+        run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/build_app.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      # one signing key from build to build, so that a new APK installs over the old one and keeps the game data
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: bt3-debug-keystore
+      - name: Make the signing key if there is none yet
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
+            -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Android Debug"
+      - run: gradle -p port/build/android-app assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt3-android
+          path: port/build/android-app/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bt3-link-report
+          path: port/build/android-game/stubs.txt

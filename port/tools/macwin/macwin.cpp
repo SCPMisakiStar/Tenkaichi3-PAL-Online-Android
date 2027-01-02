@@ -42,10 +42,16 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
+#if __has_include("llvm/Plugins/PassPlugin.h")
 #include "llvm/Plugins/PassPlugin.h"
+#else
+#include "llvm/Passes/PassPlugin.h" // LLVM 20 (the Android build)
+#endif
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include <map>
 #include <vector>
 
@@ -237,6 +243,25 @@ struct Window {
         return host(B, ptr, false, Host);
     }
 
+    // `p - q` with a 4-byte p and an ordinary q (a parameter or result: see ptr32.py): clang widens both to 64-bit
+    // integers, p by zero extension, so the difference is off by W. After a division by 4 or 16 those high bits land
+    // in the low 32 (W / 16 is 0 mod 2^32 only when W is a multiple of 64 GB, as macOS's 1 TB is and an address the
+    // Android loader picks need not be): a DMA tag made from the length lost its id and cut the frame's draw list.
+    // The ordinary pointer is taken as a game address too.
+    void fixMixedDifference(IRBuilder<> &B, Instruction *I) {
+        auto *x = dyn_cast<PtrToIntInst>(I->getOperand(0));
+        auto *y = dyn_cast<PtrToIntInst>(I->getOperand(1));
+        if (!x || !y || !I->getType()->isIntegerTy(64)) {
+            return;
+        }
+        bool xGame = x->getPointerAddressSpace() == GAME, yGame = y->getPointerAddressSpace() == GAME;
+        if (xGame == yGame) {
+            return;
+        }
+        PtrToIntInst *h = xGame ? y : x;
+        I->setOperand(xGame ? 1 : 0, B.CreatePtrToInt(game(B, h->getPointerOperand()), I->getType()));
+    }
+
     void fixFunction(Function &F) {
         std::vector<Instruction *> work;
         for (Instruction &I : instructions(F)) {
@@ -266,6 +291,8 @@ struct Window {
                     AC->replaceAllUsesWith(R);
                     AC->eraseFromParent();
                 }
+            } else if (I->getOpcode() == Instruction::Sub) {
+                fixMixedDifference(B, I);
             } else if (auto *IP = dyn_cast<IntToPtrInst>(I)) {
                 // the game's code: a 32-bit value made into an ordinary pointer is a game address
                 Value *v = IP->getOperand(0);
@@ -562,6 +589,86 @@ struct Window {
         }
     }
 
+    // ELF (the Android build) has no relocation for "symbol - image base" in a table, as Mach-O does: a game
+    // address in a variable's initializer is left zero there and written by a constructor when the library loads.
+    // The stores are volatile so that the optimizer does not fold them back into the initializer.
+    bool usesBase(Constant *C) {
+        if (C->getName() == "_mh_execute_header") {
+            return true;
+        }
+        if (isa<GlobalValue>(C)) {
+            return false;
+        }
+        for (Use &U : C->operands()) {
+            if (usesBase(cast<Constant>(U.get()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    Constant *strip(Constant *C, std::vector<unsigned> &path, std::vector<std::pair<std::vector<unsigned>, Constant *>> &out) {
+        if (!usesBase(C)) {
+            return C;
+        }
+        if (isa<ConstantExpr>(C)) {
+            out.push_back({path, C});
+            return Constant::getNullValue(C->getType());
+        }
+        std::vector<Constant *> ops;
+        for (unsigned i = 0; i < C->getNumOperands(); i++) {
+            path.push_back(i);
+            ops.push_back(strip(cast<Constant>(C->getOperand(i)), path, out));
+            path.pop_back();
+        }
+        if (auto *S = dyn_cast<ConstantStruct>(C)) {
+            return ConstantStruct::get(S->getType(), ops);
+        }
+        if (auto *A = dyn_cast<ConstantArray>(C)) {
+            return ConstantArray::get(A->getType(), ops);
+        }
+        errs() << "macwin: an initializer that cannot be deferred: " << *C << "\n";
+        Failed = true;
+        return C;
+    }
+    void deferInitializers() {
+        Function *ctor = nullptr;
+        IRBuilder<> B(Ctx);
+        std::vector<GlobalVariable *> gs;
+        for (GlobalVariable &G : M.globals()) {
+            if (G.hasInitializer() && !G.getName().starts_with("llvm.")) {
+                gs.push_back(&G);
+            }
+        }
+        for (GlobalVariable *G : gs) {
+            std::vector<unsigned> path;
+            std::vector<std::pair<std::vector<unsigned>, Constant *>> out;
+            Constant *bare = strip(G->getInitializer(), path, out);
+            if (out.empty()) {
+                continue;
+            }
+            G->setInitializer(bare);
+            G->setConstant(false);
+            G->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+            if (!ctor) {
+                ctor = Function::Create(FunctionType::get(Type::getVoidTy(Ctx), false), GlobalValue::InternalLinkage,
+                                        "bt3_window_init", M);
+                ctor->addFnAttr("target-features", "-fp-armv8,-neon");
+                B.SetInsertPoint(BasicBlock::Create(Ctx, "", ctor));
+            }
+            for (auto &[where, value] : out) {
+                std::vector<Value *> idx{B.getInt32(0)};
+                for (unsigned i : where) {
+                    idx.push_back(B.getInt32(i));
+                }
+                B.CreateStore(value, B.CreateInBoundsGEP(G->getValueType(), G, idx), /*isVolatile=*/true);
+            }
+        }
+        if (ctor) {
+            B.CreateRetVoid();
+            appendToGlobalCtors(M, ctor, 101);
+        }
+    }
+
     void linkNames() {
         // `__asm__("Name")` labels (the game gives some declarations their symbol that way): on ELF the label is the
         // symbol C would make, on Mach-O C's symbol has a leading underscore and the label has none. Made ordinary
@@ -657,6 +764,9 @@ struct Window {
                     G.setInitializer(f);
                 }
             }
+        }
+        if (Triple(M.getTargetTriple()).isOSBinFormatELF()) {
+            deferInitializers();
         }
         std::map<std::string, std::string> db;
         if (!Sigs.empty()) {
