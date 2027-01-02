@@ -1336,6 +1336,7 @@ static int pipe_no_aux(int p) {
     return sPipes[p].noAux - 1;
 }
 
+static unsigned gDateShared; /* alpha copies left out (gpu_date_share), for the log */
 #ifdef __ANDROID__
 /* Where a picture's time goes, in game.log every 5 s (averages per picture shown, in ms):
    juego  from the end of the picture before to this one's list (the game's code, and the renderer's thread waiting)
@@ -1387,8 +1388,9 @@ static void perf_note(const uint64_t t[5]) {
                 frames / secs, (gPortVBlanks - vblanks0) / secs * 100.0 / 59.94, (double)worst / 1e6, over33, over50, over100, frames);
         fprintf(stderr, "rend:   ms por imagen: juego %.1f, lista %.1f, subir %.1f, dibujar %.1f, esperaPantalla %.1f (chip %.1f), mostrar %.1f, entregar %.1f, reposo %.1f\n",
                 sum[0] / f, sum[1] / f, sum[2] / f, sum[3] / f, sum[4] / f, sum[7] / f, sum[5] / f, sum[6] / f, slept / f);
-        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u\n",
-                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames);
+        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u, copias de alfa ahorradas %u\n",
+                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames, gDateShared / frames);
+        gDateShared = 0;
         gDrawStageHits = 0;
         since = now;
         vblanks0 = gPortVBlanks;
@@ -1657,6 +1659,7 @@ static void vk_frame_end(void) {
     if (aux_plan_on()) {
         aux_plan();
     }
+    int dateTgt = -1, dateRect[4] = {0, 0, 0, 0}; /* the buffer and part the copy holds, made for the stage's layers */
     for (n = 0; n < gsDrawCount; n++) {
         const GsDraw *d = &gsDraws[n];
         SDL_GPUBufferBinding vb;
@@ -1688,9 +1691,23 @@ static void vk_frame_end(void) {
             continue;
         }
         if (d->native == 5) { /* the alpha bytes as they are now, for the draws that test them (TEST.DATE) */
+            /* The setting "gpu_date_share" (DragonLR's): each copy ends the render pass, which is dear on a phone. A
+               run drawn by vertex programs takes the copy an earlier such run made of the same buffer, if that
+               covers it. It then does not see what was drawn in between, so the stage can differ in places. */
+            static int share = -1;
+            int shareable = n + 1 < gsDrawCount && gsDraws[n + 1].vu;
             SDL_GPUCopyPass *cp;
             SDL_GPUTextureLocation from, to;
             int rx, ry, rw, rh;
+            if (share < 0) {
+                extern int Port_Setting(const char *name, int def);
+                share = Port_Setting("gpu_date_share", 0) != 0;
+            }
+            if (share && shareable && dateTgt == (int)d->target && GsDraw_DateRegion(n, &rx, &ry, &rw, &rh) &&
+                rx >= dateRect[0] && ry >= dateRect[1] && rx + rw <= dateRect[2] && ry + rh <= dateRect[3]) {
+                gDateShared++;
+                continue; /* (the pass goes on) */
+            }
             if (pass != NULL) {
                 SDL_EndGPURenderPass(pass);
                 pass = NULL;
@@ -1702,6 +1719,8 @@ static void vk_frame_end(void) {
             if (!GsDraw_DateRegion(n, &rx, &ry, &rw, &rh)) { /* only what the draws that follow read (gs_draw.c) */
                 continue;
             }
+            dateTgt = shareable ? (int)d->target : -1;
+            dateRect[0] = rx, dateRect[1] = ry, dateRect[2] = rx + rw, dateRect[3] = ry + rh;
             cp = SDL_BeginGPUCopyPass(cmd);
             SDL_zero(from);
             SDL_zero(to);

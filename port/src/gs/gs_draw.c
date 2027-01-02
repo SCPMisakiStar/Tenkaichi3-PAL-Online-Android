@@ -2334,6 +2334,13 @@ void GsGpu_DrawVu0(int layer, int ctx, const float *vertices, uint32_t count, co
     if (GS_NO_PICTURE) { /* a frame that is only being re-run, or one that is skipped: nothing is drawn */
         return;
     }
+    if (layer == 1) { /* the setting "gpu_fighter_toon" (DragonLR's): off leaves the shading layer out, fewer draws */
+        static int toon = -1;
+        if (toon < 0) { toon = Port_Setting("gpu_fighter_toon", 1) != 0; }
+        if (!toon) {
+            return;
+        }
+    }
     Vu0Uniform u;
     GsDraw d, *last;
     float us, vs;

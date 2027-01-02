@@ -176,7 +176,6 @@ static int run_game(const char *files, const char *library, int demo, int pictur
     if (picture) {
         setenv("BT3_GS", "gpu", 1);
         setenv("BT3_FULLSCREEN", "1", 1); /* (else SDL brings the status and navigation bars back) */
-        setenv("BT3_GS_THREAD", "0", 1); /* one thread to begin with */
         setenv("BT3_VULKAN_FRAME_LOG", "1", 1); /* GPU time into game.log (patches/sdl-*.patch) */
     } else {
         setenv("BT3_GS", "none", 1);

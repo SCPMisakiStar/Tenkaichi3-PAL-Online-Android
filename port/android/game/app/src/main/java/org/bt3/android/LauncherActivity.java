@@ -220,6 +220,10 @@ public class LauncherActivity extends Activity {
         toggle("Salto de fotogramas", "Mantiene la velocidad del juego si el teléfono no llega", "frame_skip", 1);
         toggle("Caché del escenario", "Menos trabajo del procesador; apágalo si el escenario se ve mal",
                 "gpu_state_cache", 1);
+        toggle("Compartir copia de transparencia", "Menos cortes para la GPU; el escenario puede cambiar en algún punto",
+                "gpu_date_share", 0);
+        toggle("Sombreado de luchadores", "Apagado: menos dibujos, pero sin el sombreado tipo anime", "gpu_fighter_toon", 1);
+        toggle("Hilo de render (experimental)", "Si el juego se cierra o no responde, apágalo", "android_render_thread", 0);
 
         card("Efectos");
         slider("Resplandor", "glow", 60, 200);

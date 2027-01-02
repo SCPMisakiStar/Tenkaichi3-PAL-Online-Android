@@ -1554,6 +1554,10 @@ static int render_thread_wanted(void) {
 #ifdef __APPLE__
     want = 0;
 #endif
+#ifdef __ANDROID__
+    want = Port_Setting("android_render_thread", 0) != 0; /* (experimental: off unless asked for in the launcher) */
+    e = NULL;
+#endif
     if (want && e == NULL && (Port_Setting("gpu_api", 0) == 1 || SDL_GetNumLogicalCPUCores() <= 2)) {
         want = 0;
     }
