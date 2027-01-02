@@ -35,6 +35,9 @@ jobs:
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DSDL_SHARED=ON -DSDL_STATIC=OFF
           cmake --build /tmp/sdl-build
       - name: Link the whole game for arm64 (stubs for what is not ported)
+        env:
+          # the release's key for the matchmaking service (port/matchmaking/README.md); without the secret: no key
+          BT3_BUILD_KEY: ${{ secrets.BT3_BUILD_KEY }}
         run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/link_game.py
       - name: Test app (game + installer)
         run: BT3_SDL3=/tmp/SDL BT3_SDL3_LIB=/tmp/sdl-build /tmp/venv/bin/python3 port/android/build_app.py
