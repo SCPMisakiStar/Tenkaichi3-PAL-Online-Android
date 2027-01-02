@@ -1015,7 +1015,9 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
             set_bool(L, "usable", s->moveSlot <= 2
                 ? s->blast >= s->moves[s->moveSlot - 1].cost
                 : s->ki >= s->moves[s->moveSlot - 1].cost);
-            if (s->moveSlot >= 3) {
+            if (s->moveSlot <= 2) {
+                set_num(L, "skill_points", (double)s->moves[s->moveSlot - 1].cost / 100000.0);
+            } else {
                 set_num(L, "ki_bars", (double)s->moves[s->moveSlot - 1].cost / 20000.0);
             }
             lua_pushstring(L, s->moves[s->moveSlot - 1].name);
@@ -1044,7 +1046,12 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
                 lua_setfield(L, -2, "button");
                 lua_pushstring(L, dir[k]);
                 lua_setfield(L, -2, "direction");
-                set_int(L, "cost", mv->cost); /* (skills: 100000 a stock; techniques: 20000 a ki bar) */
+                set_int(L, "cost", mv->cost); /* (skills: 100000 per skill point; techniques: 20000 per ki bar) */
+                if (k < 2) {
+                    set_num(L, "skill_points", (double)mv->cost / 100000.0);
+                } else {
+                    set_num(L, "ki_bars", (double)mv->cost / 20000.0);
+                }
                 set_bool(L, "usable", mv->name[0] != '\0' && (k < 2 ? s->blast >= mv->cost : s->ki >= mv->cost));
                 lua_rawseti(L, -2, k + 1);
             }
