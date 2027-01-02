@@ -176,6 +176,9 @@ static int run_game(const char *files, const char *library, int demo, int pictur
     if (picture) {
         setenv("BT3_GS", "gpu", 1);
         setenv("BT3_FULLSCREEN", "1", 1); /* (else SDL brings the status and navigation bars back) */
+        /* every draw writes the alpha byte: on a tile GPU leaving it out saves next to nothing, and deciding where costs
+           time on the processor and splits draws (DragonLR found the same) */
+        setenv("BT3_AUX_ALL", "1", 1);
         setenv("BT3_VULKAN_FRAME_LOG", "1", 1); /* GPU time into game.log (patches/sdl-*.patch) */
     } else {
         setenv("BT3_GS", "none", 1);

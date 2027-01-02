@@ -223,6 +223,7 @@ public class LauncherActivity extends Activity {
         toggle("Compartir copia de transparencia", "Menos cortes para la GPU; el escenario puede cambiar en algún punto",
                 "gpu_date_share", 0);
         toggle("Sombreado de luchadores", "Apagado: menos dibujos, pero sin el sombreado tipo anime", "gpu_fighter_toon", 1);
+        toggle("Recorte de superficies", "La GPU mueve menos memoria; apágalo si la imagen se ve mal", "gpu_render_area", 1);
         toggle("Hilo de render (experimental)", "Si el juego se cierra o no responde, apágalo", "android_render_thread", 0);
 
         card("Efectos");

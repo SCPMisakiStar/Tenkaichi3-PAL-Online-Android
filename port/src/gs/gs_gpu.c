@@ -1336,6 +1336,8 @@ static int pipe_no_aux(int p) {
     return sPipes[p].noAux - 1;
 }
 
+static unsigned gPasses; /* the draws' render passes, for the log */
+static unsigned long long gPassPixels; /* and the pixels they load and store */
 static unsigned gDateShared; /* alpha copies left out (gpu_date_share), for the log */
 #ifdef __ANDROID__
 /* Where a picture's time goes, in game.log every 5 s (averages per picture shown, in ms):
@@ -1388,9 +1390,11 @@ static void perf_note(const uint64_t t[5]) {
                 frames / secs, (gPortVBlanks - vblanks0) / secs * 100.0 / 59.94, (double)worst / 1e6, over33, over50, over100, frames);
         fprintf(stderr, "rend:   ms por imagen: juego %.1f, lista %.1f, subir %.1f, dibujar %.1f, esperaPantalla %.1f (chip %.1f), mostrar %.1f, entregar %.1f, reposo %.1f\n",
                 sum[0] / f, sum[1] / f, sum[2] / f, sum[3] / f, sum[4] / f, sum[7] / f, sum[5] / f, sum[6] / f, slept / f);
-        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u, copias de alfa ahorradas %u\n",
-                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames, gDateShared / frames);
-        gDateShared = 0;
+        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u, copias de alfa ahorradas %u, pases %u (%.1f Mpx)\n",
+                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames, gDateShared / frames,
+                gPasses / frames, (double)gPassPixels / frames / 1e6);
+        gDateShared = gPasses = 0;
+        gPassPixels = 0;
         gDrawStageHits = 0;
         since = now;
         vblanks0 = gPortVBlanks;
@@ -1660,6 +1664,23 @@ static void vk_frame_end(void) {
         aux_plan();
     }
     int dateTgt = -1, dateRect[4] = {0, 0, 0, 0}; /* the buffer and part the copy holds, made for the stage's layers */
+    /* A target is 1024 x 1024 GS pixels and the picture 512 x 448 of it; a phone's GPU loads and stores every tile of
+       a pass's render area, and a fight frame has dozens of passes. Those that load what is there are limited to the
+       corner that holds every scissor of the target's draws (in 64s, more than a tile): nothing is drawn outside it,
+       so the picture is the same. DragonLR's (needs patches/sdl-*.patch); the setting "gpu_render_area" = 0 is off. */
+    int areaW[MAX_TARGETS] = {0}, areaH[MAX_TARGETS] = {0};
+    static int areaOn = -1;
+    if (areaOn < 0) {
+        extern int Port_Setting(const char *name, int def);
+        areaOn = Port_Setting("gpu_render_area", 1) != 0;
+    }
+    for (n = 0; n < gsDrawCount; n++) {
+        const GsDraw *d = &gsDraws[n];
+        if (d->native == 0 && d->target < MAX_TARGETS) {
+            if (d->scissor[0] + d->scissor[2] > areaW[d->target]) { areaW[d->target] = d->scissor[0] + d->scissor[2]; }
+            if (d->scissor[1] + d->scissor[3] > areaH[d->target]) { areaH[d->target] = d->scissor[1] + d->scissor[3]; }
+        }
+    }
     for (n = 0; n < gsDrawCount; n++) {
         const GsDraw *d = &gsDraws[n];
         SDL_GPUBufferBinding vb;
@@ -1999,7 +2020,22 @@ static void vk_frame_end(void) {
             dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
             gsTargets[d->target].cleared = 1;
             cts[0] = ct;
-            pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+            {
+                int w = GS_W * SCALE, h = GS_H * SCALE;
+                int limit = areaOn && ct.load_op == SDL_GPU_LOADOP_LOAD && d->target < MAX_TARGETS &&
+                            areaW[d->target] > 0 && areaH[d->target] > 0;
+                if (limit) {
+                    char area[32];
+                    if (((areaW[d->target] + 63) & ~63) < w) { w = (areaW[d->target] + 63) & ~63; }
+                    if (((areaH[d->target] + 63) & ~63) < h) { h = (areaH[d->target] + 63) & ~63; }
+                    snprintf(area, sizeof(area), "%dx%d", w, h);
+                    SDL_SetHint("BT3_VULKAN_RENDER_AREA", area);
+                }
+                pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                if (limit) { SDL_ResetHint("BT3_VULKAN_RENDER_AREA"); }
+                gPasses++;
+                gPassPixels += (unsigned long long)w * (unsigned long long)h;
+            }
             if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
             cur = d->target;
             bound = -1;
