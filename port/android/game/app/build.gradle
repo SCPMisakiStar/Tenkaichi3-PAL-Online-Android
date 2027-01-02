@@ -16,6 +16,13 @@ android {
         versionName "0.19"
         ndk { abiFilters "arm64-v8a" }
     }
+    // Produce an installable release-variant APK; reuse the workflow's persistent signing key.
+    buildTypes {
+        release {
+            signingConfig signingConfigs.debug
+            minifyEnabled false
+        }
+    }
     // the libraries as files: the loader opens libgame.so by name
     packaging { jniLibs { useLegacyPackaging = true } }
 }

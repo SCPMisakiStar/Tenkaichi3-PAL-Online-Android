@@ -61,11 +61,11 @@ jobs:
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
             -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname "CN=Android Debug"
-      - run: gradle -p port/build/android-app assembleDebug --no-daemon
+      - run: gradle -p port/build/android-app assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: bt3-android
-          path: port/build/android-app/app/build/outputs/apk/debug/app-debug.apk
+          name: bt3-android-release
+          path: port/build/android-app/app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
           name: bt3-link-report
