@@ -213,9 +213,13 @@ public class LauncherActivity extends Activity {
         choice("Relación de aspecto", "aspect_milli", 1333, new int[] { 1333, 1778, 2222 },
                 new String[] { "4:3", "16:9", "20:9" });
         choice("Resolución interna", "scale", 2, new int[] { 1, 2, 3 }, new String[] { "1x", "2x", "3x" });
-        toggle("Salto de fotogramas", "Mantiene la velocidad del juego si el teléfono no llega", "frame_skip", 1);
         toggle("Filtrado 2D suave", null, "smooth_2d", 1);
         toggle("Sincronización vertical", null, "vsync", 0);
+
+        card("Rendimiento");
+        toggle("Salto de fotogramas", "Mantiene la velocidad del juego si el teléfono no llega", "frame_skip", 1);
+        toggle("Caché del escenario", "Menos trabajo del procesador; apágalo si el escenario se ve mal",
+                "gpu_state_cache", 1);
 
         card("Efectos");
         slider("Resplandor", "glow", 60, 200);

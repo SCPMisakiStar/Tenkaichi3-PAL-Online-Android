@@ -1344,7 +1344,7 @@ static int pipe_no_aux(int p) {
    reposo  time the pacer slept before this picture (near 0 = the phone cannot keep up) */
 static void perf_note(const uint64_t t[5]) {
     extern uint64_t gDrawStartNs, gDrawTexNs, gDrawPipeNs, gDrawUpBytes;
-    extern unsigned gDrawNewTex, gPortVBlanks;
+    extern unsigned gDrawNewTex, gPortVBlanks, gDrawStageHits;
     extern unsigned long long gPortSleptNs;
     static uint64_t since, prevEnd, sum[8], worst, upBytes, texNs, pipeNs;
     static unsigned long long slept;
@@ -1387,8 +1387,9 @@ static void perf_note(const uint64_t t[5]) {
                 frames / secs, (gPortVBlanks - vblanks0) / secs * 100.0 / 59.94, (double)worst / 1e6, over33, over50, over100, frames);
         fprintf(stderr, "rend:   ms por imagen: juego %.1f, lista %.1f, subir %.1f, dibujar %.1f, esperaPantalla %.1f (chip %.1f), mostrar %.1f, entregar %.1f, reposo %.1f\n",
                 sum[0] / f, sum[1] / f, sum[2] / f, sum[3] / f, sum[4] / f, sum[7] / f, sum[5] / f, sum[6] / f, slept / f);
-        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx\n",
-                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE);
+        fprintf(stderr, "rend:   por imagen: %u dibujos, %u vertices, %u KB subidos; en 5 s: %u texturas nuevas (%.0f ms), pipelines %.0f ms; escala %dx; tiras de escenario unidas sin recalcular %u\n",
+                draws / frames, verts / frames, (unsigned)(upBytes / frames / 1024), newTex, (double)texNs / 1e6, (double)pipeNs / 1e6, SCALE, gDrawStageHits / frames);
+        gDrawStageHits = 0;
         since = now;
         vblanks0 = gPortVBlanks;
         slept = 0;

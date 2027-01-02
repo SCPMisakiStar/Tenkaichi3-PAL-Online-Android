@@ -41,6 +41,7 @@ typedef struct Target {
 
 GsState gGs;
 uint32_t gGsPageGen[512];
+uint32_t gGsMemEpoch; /* any change to a page's generation (the stage cache, gs_draw.c) */
 unsigned gGsFbUploads; /* bit 0 / 1: pixels were uploaded into display buffer 0 / 0x70 since the back end last looked */
 unsigned gGsFrame;
 #define gs gGs
@@ -215,6 +216,7 @@ void Gs_StateBack(void) {
        page moved, a full-screen pass went into GS memory instead of the picture, which came back darker). */
     sMoved += 0x01000000u;
     for (i = 0; i < 512; i++) {
+        gGsMemEpoch++;
         gGsPageGen[i] = sKept.gen[i] != 0 ? sKept.gen[i] + sMoved : 0;
     }
     GsVu1_StateKeep(1);
@@ -747,6 +749,7 @@ static void vertex(uint32_t x, uint32_t y, uint32_t z, int kick) {
             uint32_t fb = (uint32_t)(gs.frame[ctx] & 0x1FF);
             if (kick && sGpu && ((gs.frame[ctx] >> 16) & 0x3F) == 1 && gGsPageGen[fb] != 0) {
                 draw_sprite(sf, ctx, &gs.vtx[0], &gs.vtx[1]);
+                gGsMemEpoch++;
                 gGsPageGen[fb]++;
                 gGsPageGen[(fb + 1) & 511]++;
             } else if (kick) {
@@ -864,6 +867,7 @@ static void transfer_data(const uint8_t *p, uint32_t bytes) {
         uint32_t rowbytes = (dbw ? dbw : 1) * 64 * bits / 8, first = dbp / 32 + (gs.ty * rowbytes) / 8192;
         uint32_t last = dbp / 32 + ((gs.ty + gs.th) * rowbytes + 8191) / 8192;
         for (i = first; i <= last; i++) {
+            gGsMemEpoch++;
             gGsPageGen[i & 511]++;
         }
     }

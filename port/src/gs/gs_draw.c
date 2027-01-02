@@ -2205,6 +2205,75 @@ void GsGpu_DrawVu6(int ctx, const float *vertices, uint32_t count, const float *
     gsDraws[gsDrawCount++] = d;
 }
 
+/* The stage arrives as thousands of short strips a picture that nearly all share one state, and for each draw_state
+   and the uniform were worked out again only to be found equal to the strip before's (setting gpu_state_cache; the
+   idea is DragonLR's). When every register they are made from, the screen matrix, the frame, the scale and the GS
+   memory are as at the last strip, and the last draw is still the one it went into, the strip is joined to it. */
+static struct {
+    int valid, ctx, scale, sharp, glow;
+    uint32_t frame, mem, drawCount;
+    unsigned fxOff;
+    uint64_t reg[12];
+    float screen[16];
+} sStage;
+unsigned gDrawStageHits;
+
+static void stage_regs(int ctx, uint64_t *r) {
+    r[0] = gGs.prim; r[1] = gGs.tex0[ctx]; r[2] = gGs.tex1[ctx]; r[3] = gGs.test[ctx]; r[4] = gGs.clamp[ctx];
+    r[5] = gGs.scissor[ctx]; r[6] = gGs.frame[ctx]; r[7] = gGs.zbuf[ctx]; r[8] = gGs.alpha[ctx];
+    r[9] = gGs.fba[ctx]; r[10] = gGs.xyoffset[ctx]; r[11] = gGs.texa;
+}
+
+static int stage_join(int ctx, const float *vertices, uint32_t count, const float *consts) {
+    extern uint32_t gGsMemEpoch;
+    uint64_t reg[12];
+    GsDraw *last = gsDrawCount ? &gsDraws[gsDrawCount - 1] : NULL;
+    uint32_t i, k;
+
+    if (!sStage.valid || last == NULL || sStage.ctx != ctx || sStage.frame != gGsFrame || sStage.mem != gGsMemEpoch ||
+        sStage.drawCount != gsDrawCount || sStage.scale != (int)SCALE || sStage.sharp != gsSharpBlur ||
+        sStage.glow != sInGlowChain || sStage.fxOff != gsFxOff || last->vu != 2 || last->native ||
+        last->first + last->count != gsVuIdxCount) {
+        return 0;
+    }
+    stage_regs(ctx, reg);
+    if (memcmp(reg, sStage.reg, sizeof(reg)) != 0 || memcmp(consts, sStage.screen, sizeof(sStage.screen)) != 0) {
+        return 0;
+    }
+    for (i = 0; i + 2 < count; i++) {
+        for (k = 0; k < 3; k++) {
+            gsVuIdx[gsVuIdxCount++] = gsVuVertCount + i + k;
+        }
+    }
+    last->count += (count - 2) * 3;
+    memcpy(&gsVuVerts[gsVuVertCount * 12], vertices, count * 48);
+    gsVuVertCount += count;
+    gsTargets[last->target].draws++;
+    gsTargets[last->target].gen = gGsPageGen[gsTargets[last->target].fbp & 511];
+    gDrawStageHits++;
+    return 1;
+}
+
+static void stage_remember(int ctx, const float *consts) {
+    extern uint32_t gGsMemEpoch;
+    static int on = -1;
+    const GsDraw *last = &gsDraws[gsDrawCount - 1];
+
+    if (on < 0) { on = Port_Setting("gpu_state_cache", 1) != 0; }
+    /* (not a frame buffer used as a texture: whether it may be read changes as it is drawn into) */
+    sStage.valid = on && !last->tex_is_target;
+    sStage.ctx = ctx;
+    sStage.frame = gGsFrame;
+    sStage.mem = gGsMemEpoch;
+    sStage.drawCount = gsDrawCount;
+    sStage.scale = (int)SCALE;
+    sStage.sharp = gsSharpBlur;
+    sStage.glow = sInGlowChain;
+    sStage.fxOff = gsFxOff;
+    stage_regs(ctx, sStage.reg);
+    memcpy(sStage.screen, consts, sizeof(sStage.screen));
+}
+
 /* Vertex program 4 as a shader: one strip of stage geometry (see shaders/vu4.vert). Vertices: position, colour
    (0..255 floats), texture coordinates, 48 bytes; the screen matrix is VU memory 0..3. */
 void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *consts) {
@@ -2220,6 +2289,10 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
         gsVuUniCount == MAX_VU_UNIFORMS) {
         return;
     }
+    if (stage_join(ctx, vertices, count, consts)) {
+        return;
+    }
+    sStage.valid = 0;
     if (!draw_state(ctx, 0, 0, 2, &d, &us, &vs)) {
         return;
     }
@@ -2246,11 +2319,13 @@ void GsGpu_DrawVu4(int ctx, const float *vertices, uint32_t count, const float *
     last = gsDrawCount ? &gsDraws[gsDrawCount - 1] : NULL;
     if (last != NULL && same_state(last, &d) && memcmp(&gsVuUni[last->uniform], &u, sizeof(u)) == 0) {
         last->count += d.count;
+        stage_remember(ctx, consts);
         return;
     }
     d.uniform = (int)gsVuUniCount;
     gsVuUni[gsVuUniCount++] = u;
     gsDraws[gsDrawCount++] = d;
+    stage_remember(ctx, consts);
 }
 
 /* Vertex program 0 as a shader: one strip of the fighters' models (see shaders/vu0.vert and gs_vu1.c). The strip

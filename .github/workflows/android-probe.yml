@@ -29,6 +29,7 @@ jobs:
       - name: SDL3 for Android
         run: |
           git clone -q --depth 1 --branch release-3.4.12 https://github.com/libsdl-org/SDL /tmp/SDL
+          patch -p1 --forward --fuzz=0 -d /tmp/SDL -i "$PWD/port/android/patches/sdl-3.4.12-bt3-vulkan.patch"
           cmake -S /tmp/SDL -B /tmp/sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DSDL_SHARED=ON -DSDL_STATIC=OFF
