@@ -30,3 +30,10 @@ Los dos HUD están importados, pero todavía no han sido ejecutados en un dispos
 - Los campos consultados para vida, ki, blast, estado, miembros del equipo, reserva y medidor de cambio aparecen en el snapshot `fighter` de PAL. El Tag Rework también usa `bt3.image`, disponible en PAL.
 - `bt3.audio` no forma parte de la API PAL y queda protegido por la comprobación opcional ya incorporada. Esto elimina esa incompatibilidad conocida, pero no sustituye una prueba en dispositivo: el comportamiento visual, el recorte de retratos y los datos reales de Tag aún requieren ejecución en el juego.
 - El anuncio Infinite World sigue bloqueado por la detección nativa de técnica activa; no se importó como si fuera funcional.
+
+### Auditoría de datos de equipo y Tag (02-01-2027)
+- Se contrastó `draw_team_cards()` del Tag Rework con el snapshot nativo de `FpSide` y su conversión a Lua.
+- La indexación coincide: el lector nativo almacena miembros desde índice 0, pero `mods.c` los publica en `fighter.members` desde índice Lua 1. También convierte `active` y `next` a índices Lua 1-based. Por tanto, las comparaciones `i == f.active` y `i == f.next` del HUD son coherentes.
+- Cada miembro publicado contiene `present`, `chara`, `costume`, `name`, `hp` y `hp_max`. El script consulta los mismos campos; los cinco espacios visuales se limitan al máximo de cinco miembros admitido por `FP_MEMBERS`.
+- El medidor de cambio se publica como `fighter.switch_gauge` en el rango documentado 0..100000. El lector obtiene el miembro de reserva a partir del objetivo de cambio y solo lo marca como `next` si está presente y conserva vida.
+- No se encontró una discrepancia de nombres ni de base de índices en esta ruta. Esto valida la correspondencia estática de los datos, no el aspecto final ni los valores en tiempo real: siguen pendientes las pruebas dentro del juego, especialmente en Tag, cambios de miembro y equipos incompletos.
