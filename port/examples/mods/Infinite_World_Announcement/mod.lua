@@ -37,6 +37,7 @@ return {
                             name = name,
                             kind = m.kind,
                             ki_bars = m.ki_bars,
+                            skill_points = m.skill_points,
                             at = now,
                         }
                     end
@@ -69,6 +70,8 @@ return {
                     local label = sideLabel .. "  " .. a.name
                     if a.ki_bars then
                         label = label .. string.format("  [%.1f KI]", a.ki_bars)
+                    elseif a.skill_points then
+                        label = label .. string.format("  [%.1f PTS]", a.skill_points)
                     end
                     local yy = y + (side - 1) * size * 1.45
                     hud.text(hud.w / 2, yy, label, top, size, "center", {
