@@ -19,3 +19,8 @@
 
 ## Estado
 Los dos HUD están importados, pero todavía no han sido ejecutados en un dispositivo PAL. Deben permanecer separados y no activarse simultáneamente: ambos sustituyen partes del HUD original.
+
+### Investigación de compatibilidad (31-12-2026)
+- En Fusion, `fight_panels.c` construye la identidad de la técnica desde el estado de acción del luchador y los identificadores de `BtlSuper_GetId`; mantiene contadores por lado para diferenciar dos ejecuciones consecutivas del mismo movimiento. También separa el evento de transformación para obtener `form_name`.
+- En PAL, `FpSide` solo conserva actualmente `action` y la lista `moves`; el lector `read_side()` no registra identificadores activos ni secuencias. Por tanto, copiar únicamente los campos Lua no bastaría: faltaría adaptar y validar la detección en el lector nativo.
+- La adaptación debe ser de solo lectura, con estado de secuencia propio del port y sin modificar acciones, entradas ni datos del combate. Hasta validar los IDs y rangos de acción específicos de PAL, no se añade un detector aproximado que pueda anunciar técnicas equivocadas.
