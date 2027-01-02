@@ -36,6 +36,7 @@ return {
                         active[side] = {
                             name = name,
                             kind = m.kind,
+                            ki_bars = m.ki_bars,
                             at = now,
                         }
                     end
@@ -66,6 +67,9 @@ return {
                     local outline = bt3.rgba(12, 12, 18, 235 * fade)
                     local sideLabel = side == 1 and "P1" or "P2"
                     local label = sideLabel .. "  " .. a.name
+                    if a.ki_bars then
+                        label = label .. string.format("  [%.1f KI]", a.ki_bars)
+                    end
                     local yy = y + (side - 1) * size * 1.45
                     hud.text(hud.w / 2, yy, label, top, size, "center", {
                         font = "game", outline = outline, outline_size = size * 0.12,
