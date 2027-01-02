@@ -53,7 +53,6 @@ return {
         local now = game.time or 0
         local size = hud.h * 0.055 * bt3.setting("scale") / 100
         local y = hud.h * 0.73
-        local any = false
         for side = 1, 2 do
             local a = active[side]
             if a then
@@ -72,7 +71,6 @@ return {
                         font = "game", outline = outline, outline_size = size * 0.12,
                         baseline = true, fit = hud.w * 0.86,
                     })
-                    any = true
                 end
             end
         end
