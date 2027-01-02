@@ -34,6 +34,11 @@ typedef struct FpSide {
     int poweredUp;
     int comboHits, comboDamage, comboTimer; /* the combo this side is landing on the other */
     int action;       /* the active fighter's action (0x37: charging ki) */
+    int actionFrame;  /* frames spent in the current action */
+    int moveSlot;     /* current move: 1..2 skill, 3..4 special, 5 ultimate; 0 = none */
+    int moveId;       /* ID from the character's skill / super table; -1 = none */
+    int moveType;     /* skill sequence or super type; -1 = none */
+    unsigned moveSeq; /* increments when a new move action starts */
     int chargeHeld;   /* the charge button (BTLB_CHARGE) is held */
     int cpu;          /* the side is played by the computer (BattleSide_IsCpu) */
     int switchGauge;  /* 0..100000: a member switch needs it full (the game's team panel shows it) */

@@ -51,3 +51,9 @@ Los dos HUD están importados, pero todavía no han sido ejecutados en un dispos
 - Tag Rework: eliminado el identificador de ajuste `team` duplicado. El motor PAL admite hasta 24 ajustes y cada identificador debe ser único.
 - Los dos scripts conservan la comprobación opcional de `bt3.audio`; PAL no expone esa función, por lo que la explosión visual funciona sin reproducir el sonido.
 - No se ha añadido código nativo de combate ni se ha cambiado el HUD vanilla. Los dos HUD siguen siendo mods independientes y no deben activarse simultáneamente.
+
+
+### Detección de técnicas en tiempo real
+- El motor expone a Lua `action`, `action_frame`, `move_seq` y `current_move` para cada luchador.
+- La ranura y el ID se determinan con las mismas funciones PAL `BtlAct_GetSkillAction` y `BtlAct_GetTechniqueAction` que usa el juego; no se usan listas de IDs inventadas por personaje.
+- Ejemplo opcional de anuncio estilo Infinite World: `port/examples/mods/Infinite_World_Announcement/`. No se instala ni activa automáticamente.

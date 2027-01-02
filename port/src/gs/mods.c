@@ -999,6 +999,24 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
                 set_int(L, "hit_seq", hits);
             }
         }
+        set_int(L, "action", s->action);
+        set_int(L, "action_frame", s->actionFrame);
+        set_int(L, "move_seq", s->moveSeq);
+        if (s->moveSlot > 0 && s->moveSlot <= FP_MOVES) {
+            static const char *const moveKind[FP_MOVES] = {"skill", "skill", "special", "special", "ultimate"};
+            lua_createtable(L, 0, 7);
+            set_int(L, "slot", s->moveSlot);
+            set_int(L, "id", s->moveId);
+            set_int(L, "type", s->moveType);
+            set_int(L, "action", s->action);
+            set_int(L, "action_frame", s->actionFrame);
+            set_int(L, "seq", s->moveSeq);
+            lua_pushstring(L, s->moves[s->moveSlot - 1].name);
+            lua_setfield(L, -2, "name");
+            lua_pushstring(L, moveKind[s->moveSlot - 1]);
+            lua_setfield(L, -2, "kind");
+            lua_setfield(L, -2, "current_move");
+        }
         set_bool(L, "charging", s->action == 0x37);   /* (ki charge: action 0x37) */
         set_bool(L, "charge_held", s->chargeHeld);    /* (the charge button held) */
         set_bool(L, "cpu", s->cpu);                   /* (played by the computer) */

@@ -64,6 +64,12 @@ extern int Port_FilePath(int ptid, int flid, const char *fname, char *out, int s
    HudPrompt_DrawNames gives BtlMenu_SetScript2; entry n of it is technique slot n, as BtlCtrl_GetTechPromptPad1's
    index), parsed as BtlText_FindEntry does but without its shared state (the menu's script pointer). */
 extern int BtlAct_GetCurrent(void GAME_PTR chr);
+extern int BtlAct_GetSkillAction(void GAME_PTR chr, int slot);
+extern int BtlAct_GetTechniqueAction(void GAME_PTR chr, int slot);
+extern int BtlSkill_GetId(void GAME_PTR chr, int slot);
+extern int BtlSkill_GetSequence(void GAME_PTR chr, int slot);
+extern int BtlSuper_GetId(void GAME_PTR chr, int slot);
+extern int BtlSuper_GetType(void GAME_PTR chr, int slot);
 extern int BtlInput_IsHeld(void GAME_PTR chr, unsigned mask);
 extern int BattleSide_IsCpu(int side); /* (a side's control word: 2 the computer; read only) */
 extern int BtlSuper_GetKiCost(void GAME_PTR chr, int slot);
@@ -201,6 +207,28 @@ static void read_side(FpState *st, int side) {
         s->next = i;
     }
     s->action = BtlAct_GetCurrent(chr);
+    s->actionFrame = rd(chr, 0x964);
+    s->moveSlot = 0;
+    s->moveId = -1;
+    s->moveType = -1;
+    for (i = 0; i < 2; i++) {
+        if (BtlAct_GetSkillAction(chr, i) == s->action) {
+            s->moveSlot = i + 1;
+            s->moveId = BtlSkill_GetId(chr, i);
+            s->moveType = BtlSkill_GetSequence(chr, i);
+            break;
+        }
+    }
+    if (s->moveSlot == 0) {
+        for (i = 2; i < 5; i++) {
+            if (BtlAct_GetTechniqueAction(chr, i) == s->action) {
+                s->moveSlot = i + 1;
+                s->moveId = BtlSuper_GetId(chr, i);
+                s->moveType = BtlSuper_GetType(chr, i);
+                break;
+            }
+        }
+    }
     s->chargeHeld = BtlInput_IsHeld(chr, BTLB_CHARGE) != 0;
     s->cpu = BattleSide_IsCpu(side) != 0;
     s->switchGauge = rd(chr, 0x99C); /* (include/battle/btl_capi_b.h: switchGauge, 0..100000; full = a switch is allowed) */
@@ -249,6 +277,8 @@ void Port_HudFeed(int kind, int side, int a, int b) {
 
 void PortPanels_GameTick(void) {
     static FpState st;
+    static unsigned moveSeq[2];
+    static int lastAction[2] = {-1, -1};
     FpHud GAME_PTR h;
 
     if (gPortResim) {
@@ -268,12 +298,19 @@ void PortPanels_GameTick(void) {
         sFeed.statMask[0] = sFeed.statMask[1] = 0;
         sFeed.hits[0] = sFeed.hits[1] = 0;
         sFeed.damage[0] = sFeed.damage[1] = -1;
+        moveSeq[0] = moveSeq[1] = 0;
+        lastAction[0] = lastAction[1] = -1;
     } else {
         int s;
         st.timer = sFeed.timer;
         st.timerClock = sFeed.timerClock;
         st.timerSet = sFeed.timerSet;
         for (s = 0; s < 2; s++) {
+            if (st.side[s].moveSlot != 0 && st.side[s].action != lastAction[s]) {
+                moveSeq[s]++;
+            }
+            lastAction[s] = st.side[s].action;
+            st.side[s].moveSeq = moveSeq[s];
             st.side[s].statMask = sFeed.statMask[s];
             st.side[s].statUp = sFeed.statUp[s];
             st.side[s].hudHits = sFeed.hits[s];

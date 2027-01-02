@@ -26,6 +26,12 @@ The Android loader changes its working directory to the app's private files dire
 
 The native in-game **F1 > Mods** panel remains available for per-mod settings, errors and script reloads.
 
+### Live move information for Lua HUDs
+
+The per-fighter table passed to `on_frame(game)` and `on_hud(hud, game)` now includes `action`, `action_frame`, and `move_seq`. When a skill or technique action is active, `current_move` contains its one-based `slot`, actual character-table `id`, `type`, `kind` (`skill`, `special`, or `ultimate`), displayed `name`, `action`, `action_frame`, and event `seq`. The native side determines the action by calling the same `BtlAct_GetSkillAction` / `BtlAct_GetTechniqueAction` mapping used by the game; scripts do not need guessed per-character action or technique IDs. `move_seq` changes on each newly entered move action, allowing Lua to display an announcement once rather than every frame.
+
+An optional example is in `port/examples/mods/Infinite_World_Announcement/`. It is not preinstalled and can be imported from the Launcher like any other mod.
+
 ## Where they go
 
 A folder **`mods`** next to the game (`$BT3_MODS` names another folder), one folder per mod:
