@@ -218,7 +218,21 @@ public class LauncherActivity extends Activity {
         toggle("Filtrado 2D suave", null, "smooth_2d", 1);
         toggle("Sincronización vertical", null, "vsync", 0);
 
+        card("Perfiles rápidos");
+        note("Cambian resolución, FPS y efectos de una vez. Solo afectan a la imagen.");
+        button("Máximo rendimiento", true, () -> profile(1, 0, FX_FAST));
+        button("Equilibrado", true, () -> profile(2, 0, 0));
+        button("Calidad", true, () -> profile(2, 1, 0));
+
         card("Rendimiento");
+        chips("Imágenes por segundo", new int[] { 0, 1 }, new String[] { "30 (consola)", "60" },
+                setting("interp", 1), v -> {
+                    saveFps(v);
+                    show(tab);
+                });
+        toggle("Resolución dinámica", "Baja la resolución si el teléfono no mantiene los FPS", "dyn_scale", 1);
+        flip("Ahorro automático", "Si un combate va lento, el juego baja solo a 1x, 30 FPS y sin desenfoques",
+                setting("modest", 0) != 2, on -> save("modest", on ? 0 : 2));
         toggle("Salto de fotogramas", "Mantiene la velocidad del juego si el teléfono no llega", "frame_skip", 1);
         toggle("Caché del escenario", "Menos trabajo del procesador; apágalo si el escenario se ve mal",
                 "gpu_state_cache", 1);
@@ -228,7 +242,22 @@ public class LauncherActivity extends Activity {
         toggle("Recorte de superficies", "La GPU mueve menos memoria; apágalo si la imagen se ve mal", "gpu_render_area", 1);
         toggle("Hilo de render (experimental)", "Si el juego se cierra o no responde, apágalo", "android_render_thread", 0);
 
-        card("Efectos");
+        card("Efectos del combate");
+        note("Apagar un efecto quita trabajo a la GPU.");
+        effect("Contorno de los luchadores", 1);
+        effect("Silueta detrás del escenario", 2);
+        effect("Tinte de distancia", 4);
+        effect("Brillo y resplandor", 8);
+        effect("Desenfoque de lejanía", 16);
+        effect("Desenfoque de movimiento", 32);
+        effect("Clima (polvo y neblina)", 64);
+        flip("Clima ligero", "Media neblina", (setting("fx_off", 0) & 128) != 0, on -> fxBit(128, on));
+
+        card("Inicio");
+        toggle("Saltar logos", null, "skip_logos", 0);
+        toggle("Saltar aviso legal", null, "skip_copyright", 0);
+
+        card("Brillo");
         slider("Resplandor", "glow", 60, 200);
         slider("Brillo", "glare", 60, 200);
         toggle("Desenfoque de escenario nítido", null, "sharp_blur", 1);
@@ -240,12 +269,44 @@ public class LauncherActivity extends Activity {
         slider("Sonidos del escenario", "stage_sounds", 100, 200);
     }
 
+    /** fx_off's bits (port/src/gs/gs_draw.c): a set bit leaves that effect out. */
+    private static final int FX_FAST = 8 | 16 | 32 | 64;
+
+    private void effect(String label, int bit) {
+        flip(label, null, (setting("fx_off", 0) & bit) == 0, on -> fxBit(bit, !on));
+    }
+
+    private void fxBit(int bit, boolean set) {
+        int now = setting("fx_off", 0);
+        save("fx_off", set ? now | bit : now & ~bit);
+    }
+
+    /** "fps_v57" too: without it the engine takes the player for one from before 60 FPS and sets 60 once. */
+    private void saveFps(int interp) {
+        save("fps_v57", 1);
+        save("interp", interp);
+    }
+
+    private void profile(int scale, int interp, int fxOff) {
+        save("scale", scale);
+        saveFps(interp);
+        save("fx_off", fxOff);
+        if (setting("modest", 0) == 1) {
+            save("modest", 0); // (the saving mode had come on by itself: the profile replaces what it chose)
+        }
+        show(tab);
+        Toast.makeText(this, "Perfil aplicado", Toast.LENGTH_SHORT).show();
+    }
+
     private void showControls() {
         heading("Controles");
         SharedPreferences prefs = getSharedPreferences("dragonlr_game_settings", MODE_PRIVATE);
         card("Botones táctiles");
         flip("Mostrar controles", null, prefs.getBoolean("touch_visible", true),
                 on -> prefs.edit().putBoolean("touch_visible", on).apply());
+        button("Mover botones (editor)", true,
+                () -> startActivity(new Intent(this, TouchEditorActivity.class)));
+        note("Arrastra cada botón donde quieras. Cada diseño guarda su tamaño; Restaurar vuelve al original.");
         int style = prefs.getInt("touch_style", TouchControls.STYLE_PS2);
         int[] styles = { TouchControls.STYLE_PS2, TouchControls.STYLE_CLASSIC, TouchControls.STYLE_AURA,
                 TouchControls.STYLE_GOLD };
