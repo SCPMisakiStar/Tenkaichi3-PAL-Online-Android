@@ -88,12 +88,8 @@ def linux_map(text):
             (ranges if is_game(obj) else others).append((addr, addr + size))
     return ranges, others, text
 
-def main():
-    text = pathlib.Path(str(EXE) + ".map").read_text(errors="replace")
-    if MAC:
-        ranges, others, text = mac_map(text)
-    else:
-        ranges, others, text = linux_map(text)
+def merge(ranges, others):
+    """The game's ranges sorted and joined where they touch."""
     ranges.sort()
     others.sort()
     starts = [x for x, _ in others]
@@ -107,6 +103,15 @@ def main():
             merged[-1][1] = max(merged[-1][1], b)
         else:
             merged.append([a, b])
+    return merged
+
+def main():
+    text = pathlib.Path(str(EXE) + ".map").read_text(errors="replace")
+    if MAC:
+        ranges, others, text = mac_map(text)
+    else:
+        ranges, others, text = linux_map(text)
+    merged = merge(ranges, others)
     # Which program the list belongs to: where two of its variables lie (lines "0 <address>" and "1 <address>").
     # state.c compares them with its own. A list left over from another release next to a new program (seen on
     # Windows: only the .exe was replaced) named addresses that are code in the new one, and the first restored

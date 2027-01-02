@@ -184,7 +184,14 @@ static void St_Foot(f32 y0, s32 a) {
 }
 
 /* (optnone: built optimised, the first bar's middle came out wrong, far below the window, frame after frame; v35) */
-__attribute__((optnone)) static void St_Draw(void) {
+/* Not on arm64 (Android): there the unoptimised code generator, with no floating-point unit, loses float results (bars,
+   fighters and the foot's box came out at 0: not drawn, or over the whole window). */
+#ifdef __aarch64__
+#define PS_DRAW_UNOPT __attribute__((noinline))
+#else
+#define PS_DRAW_UNOPT __attribute__((optnone))
+#endif
+PS_DRAW_UNOPT static void St_Draw(void) {
     extern int Port_PageAspectMilli(void);
     s32 fx = Ps_FxLevel(), a, k, es = Port_MenuLang() == 0;
     f32 t = fx == 2 ? 1.3f : (f32)sTb->frames / 60.0f, in = Cz_FadeIn(), d, L0 = (Ps_Left() - sCzOx) / CZ_KX - 1.0f, R0 = sCzW - L0;

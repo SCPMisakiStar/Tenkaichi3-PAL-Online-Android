@@ -27,6 +27,7 @@ def main():
     subprocess.run([str(ndk / "bin/aarch64-linux-android29-clang"), "-shared", "-fPIC", "-O2", "-Wall",
                     str(ROOT / "port/android/loader.c"), "-o", str(lib / "libbt3loader.so"), "-ldl"], check=True)
     shutil.copy(GAME / "bt3.dat", assets)
+    shutil.copy(GAME / "bt3.mem", assets)
     # names for the offsets of a crash report: "address name" of every function, in order
     nm = subprocess.run([str(ndk / "bin/llvm-nm"), "-n", "--defined-only", str(GAME / "libgame.so")],
                         capture_output=True, text=True, check=True).stdout

@@ -217,7 +217,7 @@ static void Su_Update(s32 live) {
 }
 
 /* (optnone: as St_Draw, the buttons' places are kept out of the optimiser's reach) */
-__attribute__((optnone)) static void Su_Draw(void) {
+PS_DRAW_UNOPT static void Su_Draw(void) {
     s32 fx = Ps_FxLevel(), a, k;
     f32 t = St_T(), in = Cz_FadeIn();
     static const s32 btn[2] = {CZ_B_CROSS, CZ_B_TRIANGLE};

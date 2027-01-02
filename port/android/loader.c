@@ -167,6 +167,8 @@ static int run_game(const char *files, const char *library, int demo, int pictur
         printf("loader: falta bt3.dat\n");
         return 1;
     }
+    snprintf(path, sizeof(path), "%s/bt3.mem", files); /* the game's variables (state.c), for online rooms */
+    setenv("BT3_MEM", path, 1);
     mkdir("saves", 0755);
     setenv("BT3_SAVES", "saves", 1);
     setenv("BT3_NOMOVIE", "1", 1);

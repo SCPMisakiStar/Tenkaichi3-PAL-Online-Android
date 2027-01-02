@@ -666,6 +666,10 @@ public class LauncherActivity extends Activity {
         try (InputStream in = getAssets().open("bt3.dat");
              OutputStream out = new FileOutputStream(new File(getFilesDir(), "bt3.dat"))) {
             copy(in, out);
+            try (InputStream list = getAssets().open("bt3.mem");
+                 OutputStream to = new FileOutputStream(new File(getFilesDir(), "bt3.mem"))) {
+                copy(list, to);
+            }
             unzip("res.zip", getFilesDir()); // fonts, translations, the online screens' pictures
         } catch (IOException e) {
             Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();

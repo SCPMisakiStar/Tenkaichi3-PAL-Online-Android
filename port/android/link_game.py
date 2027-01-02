@@ -16,6 +16,7 @@ if NDK:
 sys.path.insert(0, str(ROOT / "port/tools"))
 sys.path.insert(0, str(ROOT / "port/android"))
 import dat
+import state_list
 import buildkey, elfdata, macwin, portsrc, undefined as u
 
 SRC, OUT = ROOT / "port/android", ROOT / "port/build/android-game"
@@ -127,6 +128,7 @@ def main():
     if r.returncode:
         sys.exit("LINK FAILED\n" + "\n".join(r.stderr.splitlines()[:30]))
     print("bt3.dat:", dat.write(OUT / "libgame.map", OUT / "bt3.dat", HOST_BASE if HOST else 0))
+    print("bt3.mem:", state_list.write(OUT / "libgame.map", OUT / "bt3.mem", u.OBJ, OUT, HOST_BASE if HOST else 0))
     print(f"libgame.so linked: {len(objs)} objects, {len(need)} symbols still stubs, "
           f"{(OUT / 'libgame.so').stat().st_size >> 20} MB")
     print("stubs outside the PS2 libraries:", " ".join(n for n in need if not n.startswith("func_")) or "none")

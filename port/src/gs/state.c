@@ -63,6 +63,9 @@ static void regions_init(void) {
         unsigned long long a, size;
         exe[n] = '\0';
         snprintf(path, sizeof(path), "%s.mem", exe);
+        if (getenv("BT3_MEM") != NULL) { /* Android: the "program" is the system's, the list is the app's (loader.c) */
+            snprintf(path, sizeof(path), "%s", getenv("BT3_MEM"));
+        }
         fp = fopen(path, "r");
         if (fp == NULL) {
             fprintf(stderr, "bt3: state: %s is missing (written by port/tools/make_state.py at link time)\n", path);

@@ -1803,6 +1803,7 @@ static void vk_frame_end(void) {
             cts[1] = cts[0];
             cts[1].texture = sTgAux[d->target];
             pass = SDL_BeginGPURenderPass(cmd, cts, 2, NULL);
+            gPasses++; gPassPixels += (unsigned long long)(GS_W * SCALE) * (unsigned long long)(GS_H * SCALE);
             SDL_BindGPUGraphicsPipeline(pass, sPipes[d->pipeline].p);
             bc.r = bc.g = bc.b = bc.a = d->blendc;
             SDL_SetGPUBlendConstants(pass, bc);
@@ -1979,6 +1980,7 @@ static void vk_frame_end(void) {
                 dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
                 gsTargets[d->target].cleared = 1;
                 pass = SDL_BeginGPURenderPass(cmd, cts, 2, &dt);
+                gPasses++; gPassPixels += (unsigned long long)(GS_W * SCALE) * (unsigned long long)(GS_H * SCALE);
                 if (sShadowStencil) { SDL_SetGPUStencilReference(pass, 0); }
                 cur = d->target;
                 bound = -1;
