@@ -1079,9 +1079,8 @@ return {
         { id = "extras", label = "Modificadores de estado", type = "toggle", default = true,
           tip = "Ataque, velocidad, defensa y ki (A, S, D, K) bajo la placa derecha: flecha verde si suben, roja si bajan." },
         { id = "team", label = "Equipo (Tag / 5VS5)", type = "toggle", default = true,
-          tip = "En los modos por equipos: los retratos y la vida de los miembros van en la bandeja metálica inferior; el medidor de carga Tag se muestra separado, en la franja superior junto a las barras de ki." },
-        { id = "team", label = "Equipo (Tag / 5VS5)", type = "toggle", default = true,
-          tip = "En los modos por equipos: el acople con los 5 miembros, su vida y la barra de Tag con su rótulo." },
+          tip = "En los modos por equipos: muestra el acople con los cinco miembros, su vida y la barra de Tag con su rótulo." },
+
     },
 
     on_hud = function(hud, game)

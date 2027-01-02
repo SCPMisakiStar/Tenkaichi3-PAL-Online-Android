@@ -37,3 +37,17 @@ Los dos HUD están importados, pero todavía no han sido ejecutados en un dispos
 - Cada miembro publicado contiene `present`, `chara`, `costume`, `name`, `hp` y `hp_max`. El script consulta los mismos campos; los cinco espacios visuales se limitan al máximo de cinco miembros admitido por `FP_MEMBERS`.
 - El medidor de cambio se publica como `fighter.switch_gauge` en el rango documentado 0..100000. El lector obtiene el miembro de reserva a partir del objetivo de cambio y solo lo marca como `next` si está presente y conserva vida.
 - No se encontró una discrepancia de nombres ni de base de índices en esta ruta. Esto valida la correspondencia estática de los datos, no el aspecto final ni los valores en tiempo real: siguen pendientes las pruebas dentro del juego, especialmente en Tag, cambios de miembro y equipos incompletos.
+
+
+### Adaptación Android del Launcher y activación
+- El Launcher Android incluye una pestaña **Mods** que importa un archivo `.lua` individual o una carpeta SAF completa con `mod.lua` en su raíz.
+- Un archivo individual se instala como `mods/<nombre>/mod.lua`; las carpetas conservan sus subcarpetas y recursos. La importación usa una carpeta temporal y solo se publica al terminar; no sobrescribe mods existentes.
+- El directorio efectivo es `<filesDir>/mods`: el cargador Android cambia el directorio de trabajo a `filesDir` antes de iniciar el juego, que es donde `Mods_Folder()` busca `mods/`.
+- La pestaña permite activar/desactivar cada carpeta escribiendo `bt3_mods.txt`, el mismo archivo que consume `settings_load()`. Los mods permanecen apagados por defecto y no se copian en el APK.
+- Los cambios de activación se aplican al siguiente inicio del juego. La administración avanzada de ajustes sigue disponible en el panel nativo **F1 > Mods**.
+
+### Correcciones de compatibilidad estática (02-01-2027)
+- HUD Infinite World: declarado el ajuste `team_tag` que el dibujo de la bandeja consultaba pero que no estaba registrado; evita que el mod falle al ejecutar esa ruta en equipos.
+- Tag Rework: eliminado el identificador de ajuste `team` duplicado. El motor PAL admite hasta 24 ajustes y cada identificador debe ser único.
+- Los dos scripts conservan la comprobación opcional de `bt3.audio`; PAL no expone esa función, por lo que la explosión visual funciona sin reproducir el sonido.
+- No se ha añadido código nativo de combate ni se ha cambiado el HUD vanilla. Los dos HUD siguen siendo mods independientes y no deben activarse simultáneamente.

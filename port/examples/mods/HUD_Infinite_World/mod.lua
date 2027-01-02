@@ -1600,6 +1600,8 @@ return {
           tip = "Ataque, velocidad, defensa y ki (A, S, D, K) bajo la barra de vida, junto al emblema: flecha verde si suben, roja si bajan." },
         { id = "team", label = "Equipo (Tag / 5VS5)", type = "toggle", default = true,
           tip = "En los modos por equipos: los retratos y la vida de los miembros van en la bandeja metálica inferior; el medidor de carga Tag se muestra separado, en la franja superior junto a las barras de ki." },
+        { id = "team_tag", label = "Medidor Tag separado", type = "toggle", default = true,
+          tip = "Muestra el medidor de relevo en su ventana independiente dentro de la bandeja del equipo." },
         { id = "team_data_x", label = "Personajes: posición horizontal", type = "slider", min = -100, max = 100, step = 1, default = -62,
           tip = "Mueve solo la bandeja y los datos de los personajes. Positivo: hacia el centro; negativo: hacia el borde." },
         { id = "team_data_y", label = "Personajes: posición vertical", type = "slider", min = -80, max = 80, step = 1, default = 9,

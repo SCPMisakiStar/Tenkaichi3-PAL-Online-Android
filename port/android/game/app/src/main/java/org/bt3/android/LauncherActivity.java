@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -22,6 +23,8 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -60,11 +63,11 @@ import java.util.zip.ZipInputStream;
 /** The launcher: one upright page with four tabs. The options are written to bt3_settings.txt, which the game and its
     own menu (START + SELECT) read. */
 public class LauncherActivity extends Activity {
-    private static final int PICK_ISO = 1;
+    private static final int PICK_ISO = 1, PICK_MOD_FILE = 2, PICK_MOD_FOLDER = 3;
     private static final int BACK = Color.rgb(12, 14, 20), CARD = Color.rgb(24, 28, 39), FIELD = Color.rgb(37, 43, 59),
             ACCENT = Color.rgb(255, 138, 31), ACCENT_2 = Color.rgb(255, 94, 44), SOFT = Color.rgb(150, 158, 178);
-    private static final String[] TABS = { "Inicio", "Ajustes", "Controles", "Registro" };
-    private static final String[] ICONS = { "\u25B6", "\u2699", "\u271A", "\u2261" };
+    private static final String[] TABS = { "Inicio", "Ajustes", "Controles", "Mods", "Registro" };
+    private static final String[] ICONS = { "\u25B6", "\u2699", "\u271A", "\u2B07", "\u2261" };
 
     private final Handler ui = new Handler();
     private final StringBuilder status = new StringBuilder();
@@ -73,6 +76,7 @@ public class LauncherActivity extends Activity {
     private TextView installLog;
     private int tab;
     private boolean installing;
+    private boolean importingMods;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -146,6 +150,8 @@ public class LauncherActivity extends Activity {
             showSettings();
         } else if (tab == 2) {
             showControls();
+        } else if (tab == 3) {
+            showMods();
         } else {
             showDiagnostics();
         }
@@ -309,6 +315,227 @@ public class LauncherActivity extends Activity {
 
         card("Pruebas");
         button("Pelea de demostración", installed() && !installing, () -> start("demo"));
+    }
+
+
+    // ---- mods Lua (importación SAF; no se instala ningún mod de fábrica)
+
+    private void showMods() {
+        heading("Mods Lua");
+        card("Importar");
+        note("Importa un archivo .lua individual o una carpeta completa con mod.lua y sus recursos. Los mods no vienen preinstalados.");
+        button("Importar archivo Lua", !importingMods, () -> {
+            Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            open.addCategory(Intent.CATEGORY_OPENABLE);
+            open.setType("*/*");
+            open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(open, PICK_MOD_FILE);
+        });
+        button("Importar carpeta completa", !importingMods, () -> {
+            Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(open, PICK_MOD_FOLDER);
+        });
+        if (importingMods) note("Importando mod…");
+        card("Mods importados");
+        File dir = new File(getFilesDir(), "mods");
+        File[] mods = dir.listFiles(File::isDirectory);
+        if (mods == null || mods.length == 0) {
+            note("Todavía no has importado ningún mod. El juego conserva su HUD y comportamiento originales.");
+            return;
+        }
+        Arrays.sort(mods, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File mod : mods) {
+            if (mod.getName().startsWith(".") || !new File(mod, "mod.lua").isFile()) continue;
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = text(mod.getName(), 15, Color.WHITE);
+            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            Switch enabled = new Switch(this);
+            enabled.setText("Activo");
+            enabled.setTextColor(Color.WHITE);
+            enabled.setChecked(modEnabled(mod.getName()));
+            enabled.setOnCheckedChangeListener((v, on) -> {
+                if (!setModEnabled(mod.getName(), on)) {
+                    Toast.makeText(this, "No se pudo guardar el estado del mod", Toast.LENGTH_LONG).show();
+                    v.setChecked(!on);
+                }
+            });
+            row.addView(enabled);
+            TextView remove = text("Eliminar", 12, ACCENT_2);
+            remove.setPadding(dp(10), dp(8), dp(10), dp(8));
+            remove.setBackground(pressable(FIELD, 10));
+            remove.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Eliminar " + mod.getName() + "?")
+                    .setMessage("Se borrará la carpeta del mod y todos sus recursos.")
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Eliminar", (d, w) -> {
+                        if (deleteTree(mod)) {
+                            setModEnabled(mod.getName(), false);
+                            Toast.makeText(this, "Mod eliminado", Toast.LENGTH_SHORT).show();
+                            show(3);
+                        } else {
+                            Toast.makeText(this, "No se pudo eliminar el mod", Toast.LENGTH_LONG).show();
+                        }
+                    }).show());
+            row.addView(remove);
+            card.addView(row);
+        }
+        note("Los cambios de activación se aplican al iniciar el juego. También puedes ajustar los mods desde F1 > Mods dentro del juego.");
+    }
+
+    private boolean modEnabled(String folder) {
+        for (String line : readAll("bt3_mods.txt").split("\n")) {
+            int at = line.indexOf('=');
+            if (at > 0 && line.substring(0, at).trim().equals(folder))
+                return !line.substring(at + 1).trim().equals("0");
+        }
+        return false;
+    }
+
+    private boolean setModEnabled(String folder, boolean enabled) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String line : readAll("bt3_mods.txt").split("\n")) {
+            int at = line.indexOf('=');
+            if (at > 0) values.put(line.substring(0, at).trim(), line.substring(at + 1).trim());
+        }
+        values.put(folder, enabled ? "1" : "0");
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<String, String> entry : values.entrySet())
+            out.append(entry.getKey()).append('=').append(entry.getValue()).append((char)10);
+        File temp = new File(getFilesDir(), "bt3_mods.tmp");
+        File target = new File(getFilesDir(), "bt3_mods.txt");
+        try (OutputStream stream = new FileOutputStream(temp)) {
+            stream.write(out.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) { return false; }
+        if (temp.renameTo(target)) return true;
+        target.delete();
+        return temp.renameTo(target);
+    }
+
+    private static boolean deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) if (!deleteTree(child)) return false;
+        return !file.exists() || file.delete();
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (RuntimeException ignored) { }
+        return "";
+    }
+
+    private static String safeSegment(String name) throws IOException {
+        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")
+                || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0)
+            throw new IOException("Nombre de archivo no válido");
+        return name;
+    }
+
+    private File modsDirectory() throws IOException {
+        File dir = new File(getFilesDir(), "mods");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("No se pudo crear la carpeta mods");
+        return dir;
+    }
+
+    private File stagingDirectory(File mods) throws IOException {
+        File stage = new File(mods, ".import-" + System.currentTimeMillis());
+        if (!stage.mkdir()) throw new IOException("No se pudo preparar la importación");
+        return stage;
+    }
+
+    private void startModImport(Uri uri, boolean folder) {
+        importingMods = true;
+        show(3);
+        new Thread(() -> {
+            File stage = null;
+            try {
+                try { getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+                catch (SecurityException ignored) { }
+                File mods = modsDirectory();
+                String rawName;
+                if (folder) {
+                    String docId = DocumentsContract.getTreeDocumentId(uri);
+                    rawName = displayName(DocumentsContract.buildDocumentUriUsingTree(uri, docId));
+                } else {
+                    rawName = displayName(uri);
+                    if (rawName == null || !rawName.toLowerCase(Locale.ROOT).endsWith(".lua")) throw new IOException("Selecciona un archivo .lua");
+                    rawName = rawName.substring(0, rawName.length() - 4);
+                }
+                String folderName = safeSegment(rawName).replaceAll("[^A-Za-z0-9_-]", "_");
+                if (folderName.isEmpty() || folderName.length() > 63) throw new IOException("Nombre de mod no válido");
+                File destination = new File(mods, folderName);
+                if (destination.exists()) throw new IOException("Ya existe un mod llamado " + folderName + "; no se sobrescribió.");
+                stage = stagingDirectory(mods);
+                if (folder) {
+                    long[] total = { 0 };
+                    int[] count = { 0 };
+                    copyTree(uri, DocumentsContract.getTreeDocumentId(uri), stage, 0, total, count);
+                    File entry = new File(stage, "mod.lua");
+                    if (!entry.isFile()) throw new IOException("La carpeta seleccionada debe contener mod.lua en su raíz.");
+                    if (entry.length() == 0 || entry.length() > 4L * 1024 * 1024) throw new IOException("mod.lua está vacío o supera 4 MB.");
+                } else {
+                    try (InputStream in = getContentResolver().openInputStream(uri);
+                         OutputStream out = new FileOutputStream(new File(stage, "mod.lua"))) {
+                        if (in == null) throw new IOException("No se pudo abrir el archivo Lua");
+                        copyLimited(in, out, 4L * 1024 * 1024);
+                    }
+                    if (new File(stage, "mod.lua").length() == 0) throw new IOException("El archivo Lua está vacío");
+                }
+                if (!stage.renameTo(destination)) throw new IOException("No se pudo finalizar la importación");
+                line("Mod importado: " + folderName + ". Puedes activarlo desde esta pestaña.");
+            } catch (Throwable e) {
+                if (stage != null) deleteTree(stage);
+                line("Error al importar mod: " + e.getMessage());
+            }
+            ui.post(() -> { importingMods = false; show(3); });
+        }).start();
+    }
+
+    private void copyTree(Uri tree, String documentId, File destination, int depth, long[] total, int[] count)
+            throws IOException {
+        if (depth > 16) throw new IOException("La carpeta tiene demasiados niveles");
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId);
+        String[] columns = { DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE };
+        try (Cursor c = getContentResolver().query(childrenUri, columns, null, null, null)) {
+            if (c == null) throw new IOException("No se pudo leer la carpeta seleccionada");
+            while (c.moveToNext()) {
+                if (++count[0] > 512) throw new IOException("El mod contiene demasiados archivos");
+                String childId = c.getString(0);
+                String name = safeSegment(c.getString(1));
+                String mime = c.getString(2);
+                File target = new File(destination, name);
+                if (!target.getCanonicalPath().startsWith(destination.getCanonicalPath() + File.separator))
+                    throw new IOException("Ruta de archivo no válida");
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (!target.mkdir()) throw new IOException("No se pudo crear " + name);
+                    copyTree(tree, childId, target, depth + 1, total, count);
+                } else {
+                    try (InputStream in = getContentResolver().openInputStream(
+                            DocumentsContract.buildDocumentUriUsingTree(tree, childId));
+                         OutputStream out = new FileOutputStream(target)) {
+                        if (in == null) throw new IOException("No se pudo leer " + name);
+                        long limit = name.toLowerCase(Locale.ROOT).endsWith(".lua") ? 4L * 1024 * 1024 : 32L * 1024 * 1024;
+                        long copied = copyLimited(in, out, limit);
+                        total[0] += copied;
+                        if (total[0] > 128L * 1024 * 1024) throw new IOException("El mod supera 128 MB");
+                    }
+                }
+            }
+        }
+    }
+
+    private static long copyLimited(InputStream in, OutputStream out, long limit) throws IOException {
+        byte[] buffer = new byte[32768];
+        long total = 0;
+        for (int n; (n = in.read(buffer)) > 0; ) {
+            total += n;
+            if (total > limit) throw new IOException("El archivo supera el límite permitido");
+            out.write(buffer, 0, n);
+        }
+        return total;
     }
 
     // ---- the logs: the last session's files, and one file per earlier session in historial/
@@ -695,9 +922,13 @@ public class LauncherActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request != PICK_ISO || result != RESULT_OK || data == null || installing) {
+        if (result != RESULT_OK || data == null) return;
+        if (request == PICK_MOD_FILE || request == PICK_MOD_FOLDER) {
+            Uri uri = data.getData();
+            if (uri != null) startModImport(uri, request == PICK_MOD_FOLDER);
             return;
         }
+        if (request != PICK_ISO || installing) return;
         Uri uri = data.getData();
         installing = true;
         show(0);

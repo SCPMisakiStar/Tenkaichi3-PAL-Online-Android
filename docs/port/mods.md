@@ -14,6 +14,18 @@ Examples: `port/examples/mods/` (copy a folder into `mods/` to use it): two smal
 `port/tests/mods/test_mods.c`.
 
 
+## Android: import mods in the launcher
+
+On Android, the Launcher has a **Mods** tab. It accepts either:
+- one `.lua` file, installed as `mods/<file-name>/mod.lua`;
+- a complete folder whose root contains `mod.lua`, copied recursively with its helper scripts and image/assets.
+
+The folder picker uses Android's Storage Access Framework; no broad storage permission is requested. Imports are staged and then renamed into place, existing mod folders are never overwritten, and incomplete folders without a root `mod.lua` are rejected. The importer limits a single file to 32 MB, the full folder to 128 MB, and the folder to 512 files / 16 nested levels. A standalone Lua file is limited to 4 MB.
+
+The Android loader changes its working directory to the app's private files directory before starting the game, so the effective mod directory is `<filesDir>/mods`. The Launcher can switch each imported mod on or off by writing `bt3_mods.txt`, the same settings file read by the native Lua engine. New imports and activation changes take effect on the next game start. No example or user mod is bundled as a preinstalled mod.
+
+The native in-game **F1 > Mods** panel remains available for per-mod settings, errors and script reloads.
+
 ## Where they go
 
 A folder **`mods`** next to the game (`$BT3_MODS` names another folder), one folder per mod:
