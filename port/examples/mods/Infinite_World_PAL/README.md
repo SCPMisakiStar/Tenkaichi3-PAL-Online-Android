@@ -24,3 +24,9 @@ Los dos HUD están importados, pero todavía no han sido ejecutados en un dispos
 - En Fusion, `fight_panels.c` construye la identidad de la técnica desde el estado de acción del luchador y los identificadores de `BtlSuper_GetId`; mantiene contadores por lado para diferenciar dos ejecuciones consecutivas del mismo movimiento. También separa el evento de transformación para obtener `form_name`.
 - En PAL, `FpSide` solo conserva actualmente `action` y la lista `moves`; el lector `read_side()` no registra identificadores activos ni secuencias. Por tanto, copiar únicamente los campos Lua no bastaría: faltaría adaptar y validar la detección en el lector nativo.
 - La adaptación debe ser de solo lectura, con estado de secuencia propio del port y sin modificar acciones, entradas ni datos del combate. Hasta validar los IDs y rangos de acción específicos de PAL, no se añade un detector aproximado que pueda anunciar técnicas equivocadas.
+
+### Auditoría de la API de los dos HUD (02-01-2027)
+- Se contrastaron las llamadas de ambos scripts con `port/src/gs/mods.c` de PAL. Las primitivas usadas por los HUD (`band`, `circle`, `disc`, `fill`, `glow`, `gradient`, `line`, `path`, `poly`, `rect`, `text`, `image`, `portrait`, `clip`, `unclip` y `hide_game`) están registradas en la API HUD de PAL.
+- Los campos consultados para vida, ki, blast, estado, miembros del equipo, reserva y medidor de cambio aparecen en el snapshot `fighter` de PAL. El Tag Rework también usa `bt3.image`, disponible en PAL.
+- `bt3.audio` no forma parte de la API PAL y queda protegido por la comprobación opcional ya incorporada. Esto elimina esa incompatibilidad conocida, pero no sustituye una prueba en dispositivo: el comportamiento visual, el recorte de retratos y los datos reales de Tag aún requieren ejecución en el juego.
+- El anuncio Infinite World sigue bloqueado por la detección nativa de técnica activa; no se importó como si fuera funcional.
