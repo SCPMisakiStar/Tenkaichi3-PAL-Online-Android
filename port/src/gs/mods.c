@@ -1011,6 +1011,13 @@ static void push_game(lua_State *L, const FpState *fp, const ModsGame *g) {
             set_int(L, "action", s->action);
             set_int(L, "action_frame", s->actionFrame);
             set_int(L, "seq", s->moveSeq);
+            set_int(L, "cost", s->moves[s->moveSlot - 1].cost);
+            set_bool(L, "usable", s->moveSlot <= 2
+                ? s->blast >= s->moves[s->moveSlot - 1].cost
+                : s->ki >= s->moves[s->moveSlot - 1].cost);
+            if (s->moveSlot >= 3) {
+                set_num(L, "ki_bars", (double)s->moves[s->moveSlot - 1].cost / 20000.0);
+            }
             lua_pushstring(L, s->moves[s->moveSlot - 1].name);
             lua_setfield(L, -2, "name");
             lua_pushstring(L, moveKind[s->moveSlot - 1]);
