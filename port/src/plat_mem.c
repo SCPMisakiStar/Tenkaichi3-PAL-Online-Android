@@ -207,7 +207,9 @@ static void map(uint32_t addr, uint32_t size, const char *what) {
 }
 
 static void map_heap(void) {
-    map(HEAP_BASE, HEAP_END - HEAP_BASE, "the game heap");
+    /* from the 16 KB boundary below: state.c copies and watches the game's memory in 16 KB pages (PG), and with the
+       phone's 4 KB pages the start of that first one would not be there (a crash as an online match began) */
+    map(HEAP_BASE & ~0x3FFFu, HEAP_END - (HEAP_BASE & ~0x3FFFu), "the game heap");
 }
 
 #define STACK_BASE 0x02000000u
