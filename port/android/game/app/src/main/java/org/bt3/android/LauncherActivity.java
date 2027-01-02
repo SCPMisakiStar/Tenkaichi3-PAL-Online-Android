@@ -8,10 +8,11 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,11 +22,11 @@ import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
+import android.view.WindowInsets;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,81 +55,62 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** The launcher, after DragonLR's: its artwork and font, the menu in the lower left frame, the chosen page on the
-    right. The options are written to bt3_settings.txt, which the game and its own menu (START + SELECT) read. */
+/** The launcher: one upright page with four tabs. The options are written to bt3_settings.txt, which the game and its
+    own menu (START + SELECT) read. */
 public class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1;
-    private static final int GOLD = Color.rgb(255, 207, 80);
+    private static final int BACK = Color.rgb(12, 14, 20), CARD = Color.rgb(24, 28, 39), FIELD = Color.rgb(37, 43, 59),
+            ACCENT = Color.rgb(255, 138, 31), ACCENT_2 = Color.rgb(255, 94, 44), SOFT = Color.rgb(150, 158, 178);
+    private static final String[] TABS = { "Inicio", "Ajustes", "Controles", "Registro" };
+    private static final String[] ICONS = { "\u25B6", "\u2699", "\u271A", "\u2261" };
 
     private final Handler ui = new Handler();
     private final StringBuilder status = new StringBuilder();
-    private Typeface font;
-    private LinearLayout menu, page;
+    private LinearLayout page, card, bar;
     private ScrollView pageScroll;
     private TextView installLog;
-    private boolean installing, options;
+    private int tab;
+    private boolean installing;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        font = Typeface.createFromAsset(getAssets(), "fonts/Barge-Black.otf");
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
-        for (String layer : new String[] { "back", "frame1", "frame2" }) {
-            ImageView image = new ImageView(this);
-            try (InputStream in = getAssets().open("launcher/" + layer + ".png")) {
-                image.setImageBitmap(BitmapFactory.decodeStream(in));
-            } catch (IOException ignored) {
-            }
-            image.setScaleType(ImageView.ScaleType.FIT_XY);
-            root.addView(image, -1, -1);
-        }
-        menu = new LinearLayout(this);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setGravity(Gravity.CENTER);
-        root.addView(menu);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BACK);
         pageScroll = new ScrollView(this);
-        GradientDrawable frame = new GradientDrawable();
-        frame.setColor(Color.argb(226, 8, 10, 17));
-        frame.setCornerRadius(dp(16));
-        frame.setStroke(dp(1), Color.argb(150, 255, 190, 65));
-        pageScroll.setBackground(frame);
+        pageScroll.setVerticalScrollBarEnabled(false);
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(18), dp(12), dp(18), dp(16));
+        page.setPadding(dp(16), dp(16), dp(16), dp(24));
         pageScroll.addView(page);
-        root.addView(pageScroll);
-        // the two frames of the artwork, as parts of the screen (DragonLR's numbers)
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int w = r - l, h = b - t;
-            place(menu, w * .025f, h * .54f, w * .325f, h * .405f);
-            place(pageScroll, w * .487f, h * .105f, w * .465f, h * .765f);
+        root.addView(pageScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        bar = new LinearLayout(this);
+        bar.setBackgroundColor(CARD);
+        bar.setPadding(dp(6), dp(6), dp(6), dp(8));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        // keep clear of the camera's cut-out
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                v.setPadding(0, insets.getDisplayCutout().getSafeInsetTop(), 0, 0);
+            }
+            return insets;
         });
         setContentView(root);
-        showMain();
-        if (installed()) {
-            showPlay();
-        } else {
-            showLibrary();
-        }
+        show(state == null ? 0 : state.getInt("tab"));
     }
 
-    private void place(View v, float x, float y, float w, float h) {
-        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
-        if (p.width != (int) w || p.height != (int) h || p.leftMargin != (int) x) {
-            p.width = (int) w;
-            p.height = (int) h;
-            p.leftMargin = (int) x;
-            p.topMargin = (int) y;
-            p.gravity = Gravity.TOP | Gravity.START;
-            v.post(() -> v.setLayoutParams(p));
-        }
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("tab", tab);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         Screen.immersive(this);
+        show(tab); // (back from the game: the log and the settings may have changed)
     }
 
     @Override
@@ -141,118 +123,154 @@ public class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (options) {
-            showMain();
+        if (tab != 0) {
+            show(0);
         } else {
             super.onBackPressed();
         }
     }
 
-    // ---- the menu
+    // ---- the tabs and pages
 
-    private void showMain() {
-        options = false;
-        menu.removeAllViews();
-        item("JUGAR", this::showPlay);
-        item("BIBLIOTECA", this::showLibrary);
-        item("OPCIONES", this::showOptions);
-        item("DIAGNÓSTICO", this::showDiagnostics);
-    }
-
-    private void showOptions() {
-        options = true;
-        menu.removeAllViews();
-        item("Pantalla", this::showDisplay);
-        item("Efectos", this::showEffects);
-        item("Sonido", this::showSound);
-        item("Controles", this::showControls);
-        item("‹ VOLVER", this::showMain);
-        showDisplay();
-    }
-
-    private void item(String label, Runnable action) {
-        TextView t = text(label, 17, Color.WHITE);
-        t.setGravity(Gravity.CENTER);
-        t.setOnClickListener(v -> {
-            for (int i = 0; i < menu.getChildCount(); i++) {
-                ((TextView) menu.getChildAt(i)).setTextColor(Color.WHITE);
-            }
-            t.setTextColor(GOLD);
-            action.run();
-        });
-        menu.addView(t, new LinearLayout.LayoutParams(-1, 0, 1));
-    }
-
-    // ---- the pages
-
-    private void title(String title) {
+    private void show(int which) {
+        int y = which == tab ? pageScroll.getScrollY() : 0;
+        tab = which;
         page.removeAllViews();
         installLog = null;
-        pageScroll.scrollTo(0, 0);
-        page.addView(text(title, 22, GOLD));
+        card = null;
+        if (tab == 0) {
+            showHome();
+        } else if (tab == 1) {
+            showSettings();
+        } else if (tab == 2) {
+            showControls();
+        } else {
+            showDiagnostics();
+        }
+        showBar();
+        pageScroll.post(() -> pageScroll.scrollTo(0, y));
     }
 
-    private TextView text(String s, int size, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setTypeface(font);
-        return t;
+    private void showBar() {
+        bar.removeAllViews();
+        for (int i = 0; i < TABS.length; i++) {
+            int which = i;
+            TextView t = text(ICONS[i] + "\n" + TABS[i], 12, i == tab ? ACCENT : SOFT);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(6), 0, dp(6));
+            t.setBackground(pressable(i == tab ? FIELD : CARD, 14));
+            t.setOnClickListener(v -> show(which));
+            bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        }
     }
 
-    private void note(String s) {
-        TextView t = text(s, 12, Color.LTGRAY);
-        t.setTypeface(Typeface.DEFAULT);
-        t.setPadding(0, dp(6), 0, dp(6));
-        page.addView(t);
-    }
+    private void showHome() {
+        TextView over = text("DRAGON BALL Z", 13, ACCENT);
+        over.setLetterSpacing(.25f);
+        page.addView(over);
+        TextView name = text("Budokai Tenkaichi 3", 28, Color.WHITE);
+        name.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        page.addView(name);
+        page.addView(text("PAL \u00B7 Android", 13, SOFT));
 
-    private void action(String label, boolean enabled, Runnable run) {
-        TextView t = text(label, 15, enabled ? Color.WHITE : Color.GRAY);
-        t.setPadding(dp(10), dp(10), dp(10), dp(10));
-        GradientDrawable box = new GradientDrawable();
-        box.setColor(Color.argb(90, 255, 255, 255));
-        box.setCornerRadius(dp(8));
-        t.setBackground(box);
-        t.setEnabled(enabled);
-        t.setOnClickListener(v -> run.run());
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(6);
-        page.addView(t, p);
-    }
+        boolean ready = installed() && !installing;
+        TextView play = text("\u25B6  JUGAR", 22, ready ? Color.WHITE : SOFT);
+        play.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        play.setGravity(Gravity.CENTER);
+        GradientDrawable fill = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                ready ? new int[] { ACCENT, ACCENT_2 } : new int[] { FIELD, FIELD });
+        fill.setCornerRadius(dp(22));
+        play.setBackground(new RippleDrawable(ColorStateList.valueOf(Color.argb(70, 255, 255, 255)), fill, null));
+        play.setEnabled(ready);
+        play.setOnClickListener(v -> start("jugar"));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(88));
+        p.topMargin = dp(20);
+        page.addView(play, p);
 
-    private void showPlay() {
-        title("JUGAR");
-        action("EMPEZAR", installed() && !installing, () -> start("jugar"));
-        note(installed() ? "Budokai Tenkaichi 3 (PAL). Dentro del juego, START + SELECT abre el menú del puerto."
-                : "Primero importa tu ISO en BIBLIOTECA.");
-    }
-
-    private void showLibrary() {
-        title("BIBLIOTECA");
-        note(installed() ? "ISO instalada: SLES-54945." : "Todavía no hay ISO instalada.");
-        action("IMPORTAR ISO", !installing, () -> {
+        card("Biblioteca");
+        note(installing ? "Instalando tu juego\u2026" : installed() ? "ISO instalada: SLES-54945."
+                : "Importa tu ISO para poder jugar.");
+        button(installed() ? "Volver a importar la ISO" : "Importar ISO", !installing, () -> {
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             open.addCategory(Intent.CATEGORY_OPENABLE);
             open.setType("*/*");
             startActivityForResult(open, PICK_ISO);
         });
         note("Los datos del juego salen de tu propia ISO y se quedan en el teléfono.");
-        installLog = text(status.toString(), 11, Color.LTGRAY);
-        installLog.setTypeface(Typeface.MONOSPACE);
-        page.addView(installLog);
+        if (status.length() > 0) {
+            installLog = text(status.toString(), 11, SOFT);
+            installLog.setTypeface(Typeface.MONOSPACE);
+            card.addView(installLog);
+        }
+
+        card("Dentro del juego");
+        note("START + SELECT abre el menú del puerto.");
+    }
+
+    private void showSettings() {
+        heading("Ajustes");
+        card("Pantalla");
+        choice("Relación de aspecto", "aspect_milli", 1333, new int[] { 1333, 1778, 2222 },
+                new String[] { "4:3", "16:9", "20:9" });
+        choice("Resolución interna", "scale", 2, new int[] { 1, 2, 3 }, new String[] { "1x", "2x", "3x" });
+        toggle("Salto de fotogramas", "Mantiene la velocidad del juego si el teléfono no llega", "frame_skip", 1);
+        toggle("Filtrado 2D suave", null, "smooth_2d", 1);
+        toggle("Sincronización vertical", null, "vsync", 0);
+
+        card("Efectos");
+        slider("Resplandor", "glow", 60, 200);
+        slider("Brillo", "glare", 60, 200);
+        toggle("Desenfoque de escenario nítido", null, "sharp_blur", 1);
+
+        card("Sonido");
+        slider("Música", "music", 100, 200);
+        slider("Efectos de sonido", "effects", 100, 200);
+        slider("Voces", "voices", 100, 200);
+        slider("Sonidos del escenario", "stage_sounds", 100, 200);
+    }
+
+    private void showControls() {
+        heading("Controles");
+        SharedPreferences prefs = getSharedPreferences("dragonlr_game_settings", MODE_PRIVATE);
+        card("Botones táctiles");
+        flip("Mostrar controles", null, prefs.getBoolean("touch_visible", true),
+                on -> prefs.edit().putBoolean("touch_visible", on).apply());
+        int style = prefs.getInt("touch_style", TouchControls.STYLE_PS2);
+        int[] styles = { TouchControls.STYLE_PS2, TouchControls.STYLE_CLASSIC, TouchControls.STYLE_AURA,
+                TouchControls.STYLE_GOLD };
+        String[] styleNames = new String[styles.length];
+        for (int i = 0; i < styles.length; i++) {
+            styleNames[i] = TouchControls.STYLE_NAMES[styles[i]];
+        }
+        chips("Diseño", styles, styleNames, style, s -> {
+            prefs.edit().putInt("touch_style", s).apply();
+            show(tab);
+        });
+
+        card("Ajuste fino");
+        seek("Tamaño de botones", prefs.getInt("touch_size", 104), 80, 120,
+                v -> prefs.edit().putInt("touch_size", v).apply());
+        seek("Opacidad", prefs.getInt("touch_opacity", 50), 0, 90,
+                v -> prefs.edit().putInt("touch_opacity", v).apply());
+        slider("Vibración", "touch_haptic_strength", 5, 10);
     }
 
     private void showDiagnostics() {
-        title("DIAGNÓSTICO");
+        heading("Registro");
         String log = named(read("game.log"));
-        action("COPIAR REGISTRO", !log.isEmpty(), () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+        card("Compartir");
+        button("Compartir registro (.txt)", true, () -> exportLog(true));
+        button("Guardar en Descargas", true, () -> exportLog(false));
+        button("Copiar", !log.isEmpty(), () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                 .setPrimaryClip(ClipData.newPlainText("bt3", log)));
-        action("GUARDAR REGISTRO (.txt)", true, () -> exportLog(false));
-        action("COMPARTIR REGISTRO (.txt)", true, () -> exportLog(true));
-        action("PELEA DE DEMOSTRACIÓN", installed() && !installing, () -> start("demo"));
-        note(log.isEmpty() ? "Todavía no hay registro." : log);
+
+        card("Pruebas");
+        button("Pelea de demostración", installed() && !installing, () -> start("demo"));
+
+        card("Última sesión");
+        TextView t = text(log.isEmpty() ? "Todavía no hay registro." : log, 10, SOFT);
+        t.setTypeface(Typeface.MONOSPACE);
+        card.addView(t);
     }
 
     private void keepPrevious(String name, String as) {
@@ -323,53 +341,155 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void showDisplay() {
-        title("PANTALLA");
-        choice("Relación de aspecto", "aspect_milli", 1333, new int[] { 1333, 1778, 2222 },
-                new String[] { "4:3 original", "16:9 panorámica", "20:9 toda la pantalla" });
-        choice("Resolución interna", "scale", 2, new int[] { 1, 2, 3 },
-                new String[] { "1x (más rápida)", "2x", "3x (más pesada)" });
-        toggle("Filtrado 2D suave", "smooth_2d", 1);
-        toggle("Sincronización vertical", "vsync", 0);
-        toggle("Salto de fotogramas", "frame_skip", 1);
+    // ---- the widgets
+
+    private TextView text(String s, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        return t;
     }
 
-    private void showEffects() {
-        title("EFECTOS");
-        slider("Resplandor", "glow", 60, 200);
-        slider("Brillo", "glare", 60, 200);
-        toggle("Desenfoque de escenario nítido", "sharp_blur", 1);
+    private RippleDrawable pressable(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), shape, null);
     }
 
-    private void showSound() {
-        title("SONIDO");
-        slider("Música", "music", 100, 200);
-        slider("Efectos", "effects", 100, 200);
-        slider("Voces", "voices", 100, 200);
-        slider("Sonidos del escenario", "stage_sounds", 100, 200);
+    private void heading(String title) {
+        TextView t = text(title, 28, Color.WHITE);
+        t.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        page.addView(t);
     }
 
-    private void showControls() {
-        title("CONTROLES");
-        SharedPreferences prefs = getSharedPreferences("dragonlr_game_settings", MODE_PRIVATE);
-        boolean visible = prefs.getBoolean("touch_visible", true);
-        action("Controles táctiles · " + (visible ? "ACTIVADOS" : "DESACTIVADOS"), true, () -> {
-            prefs.edit().putBoolean("touch_visible", !visible).apply();
-            showControls();
-        });
-        int style = prefs.getInt("touch_style", TouchControls.STYLE_PS2);
-        for (int s : new int[] { TouchControls.STYLE_PS2, TouchControls.STYLE_CLASSIC, TouchControls.STYLE_AURA,
-                TouchControls.STYLE_GOLD }) {
-            action((s == style ? "✓ " : "") + "Diseño " + TouchControls.STYLE_NAMES[s], true, () -> {
-                prefs.edit().putInt("touch_style", s).apply();
-                showControls();
-            });
+    /** Starts a card; what follows goes into it. */
+    private void card(String title) {
+        card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(16));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CARD);
+        shape.setCornerRadius(dp(20));
+        card.setBackground(shape);
+        TextView t = text(title, 16, Color.WHITE);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        card.addView(t);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(14);
+        page.addView(card, p);
+    }
+
+    private void note(String s) {
+        TextView t = text(s, 13, SOFT);
+        t.setPadding(0, dp(6), 0, 0);
+        card.addView(t);
+    }
+
+    private void button(String label, boolean enabled, Runnable run) {
+        TextView t = text(label, 15, enabled ? Color.WHITE : SOFT);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(12), dp(13), dp(12), dp(13));
+        t.setBackground(pressable(FIELD, 14));
+        t.setEnabled(enabled);
+        t.setAlpha(enabled ? 1f : .5f);
+        t.setOnClickListener(v -> run.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(10);
+        card.addView(t, p);
+    }
+
+    private interface Flip {
+        void set(boolean on);
+    }
+
+    private void flip(String label, String help, boolean on, Flip set) {
+        Switch s = new Switch(this);
+        s.setText(label);
+        s.setTextSize(15);
+        s.setTextColor(Color.WHITE);
+        s.setChecked(on);
+        int[][] states = { { android.R.attr.state_checked }, {} };
+        s.setThumbTintList(new ColorStateList(states, new int[] { ACCENT, Color.rgb(190, 195, 208) }));
+        s.setTrackTintList(new ColorStateList(states, new int[] { ACCENT_2, SOFT }));
+        s.setPadding(0, dp(12), 0, help == null ? dp(4) : 0);
+        s.setOnCheckedChangeListener((v, now) -> set.set(now));
+        card.addView(s, new LinearLayout.LayoutParams(-1, -2));
+        if (help != null) {
+            TextView t = text(help, 12, SOFT);
+            card.addView(t);
         }
-        seek("Tamaño de botones", prefs.getInt("touch_size", 104), 80, 120,
-                v -> prefs.edit().putInt("touch_size", v).apply());
-        seek("Opacidad", prefs.getInt("touch_opacity", 50), 0, 90,
-                v -> prefs.edit().putInt("touch_opacity", v).apply());
-        slider("Vibración", "touch_haptic_strength", 5, 10);
+    }
+
+    private void toggle(String label, String help, String key, int fallback) {
+        flip(label, help, setting(key, fallback) != 0, on -> save(key, on ? 1 : 0));
+    }
+
+    private void choice(String label, String key, int fallback, int[] values, String[] names) {
+        chips(label, values, names, setting(key, fallback), v -> {
+            save(key, v);
+            show(tab);
+        });
+    }
+
+    /** One of a few, side by side (two to a row when there are more than three). */
+    private void chips(String label, int[] values, String[] names, int now, Value set) {
+        TextView title = text(label, 13, SOFT);
+        title.setPadding(0, dp(12), 0, dp(6));
+        card.addView(title);
+        int per = values.length > 3 ? 2 : values.length;
+        LinearLayout row = null;
+        for (int i = 0; i < values.length; i++) {
+            if (i % per == 0) {
+                row = new LinearLayout(this);
+                card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            int value = values[i];
+            TextView t = text(names[i], 14, value == now ? BACK : Color.WHITE);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(4), dp(11), dp(4), dp(11));
+            t.setBackground(pressable(value == now ? ACCENT : FIELD, 12));
+            t.setOnClickListener(v -> set.set(value));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.setMargins(dp(3), dp(3), dp(3), dp(3));
+            row.addView(t, p);
+        }
+    }
+
+    private void slider(String label, String key, int fallback, int max) {
+        seek(label, setting(key, fallback), 0, max, v -> save(key, v));
+    }
+
+    private interface Value {
+        void set(int v);
+    }
+
+    private void seek(String label, int now, int min, int max, Value set) {
+        TextView t = text(label + "  \u00B7  " + now, 14, Color.WHITE);
+        t.setPadding(0, dp(12), 0, dp(4));
+        card.addView(t);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(now - min);
+        bar.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int v, boolean user) {
+                t.setText(label + "  \u00B7  " + (v + min));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {
+                set.set(b.getProgress() + min);
+            }
+        });
+        card.addView(bar, new LinearLayout.LayoutParams(-1, -2));
     }
 
     // ---- settings
@@ -409,71 +529,6 @@ public class LauncherActivity extends Activity {
         temp.renameTo(new File(getFilesDir(), "bt3_settings.txt"));
     }
 
-    private void toggle(String label, String key, int fallback) {
-        boolean on = setting(key, fallback) != 0;
-        action(label + " · " + (on ? "ACTIVADO" : "DESACTIVADO"), true, () -> {
-            save(key, on ? 0 : 1);
-            int y = pageScroll.getScrollY();
-            showDisplayOrEffects(key);
-            pageScroll.post(() -> pageScroll.scrollTo(0, y));
-        });
-    }
-
-    private void showDisplayOrEffects(String key) {
-        if (key.equals("sharp_blur")) {
-            showEffects();
-        } else {
-            showDisplay();
-        }
-    }
-
-    private void choice(String label, String key, int fallback, int[] values, String[] names) {
-        note(label);
-        int now = setting(key, fallback);
-        for (int i = 0; i < values.length; i++) {
-            int value = values[i];
-            action((now == value ? "✓ " : "") + names[i], true, () -> {
-                save(key, value);
-                int y = pageScroll.getScrollY();
-                showDisplay();
-                pageScroll.post(() -> pageScroll.scrollTo(0, y));
-            });
-        }
-    }
-
-    private void slider(String label, String key, int fallback, int max) {
-        seek(label, setting(key, fallback), 0, max, v -> save(key, v));
-    }
-
-    private interface Value {
-        void set(int v);
-    }
-
-    private void seek(String label, int now, int min, int max, Value set) {
-        TextView t = text(label + " · " + now, 13, Color.WHITE);
-        t.setPadding(0, dp(8), 0, 0);
-        page.addView(t);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(max - min);
-        bar.setProgress(now - min);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar b, int v, boolean user) {
-                t.setText(label + " · " + (v + min));
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar b) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar b) {
-                set.set(b.getProgress() + min);
-            }
-        });
-        page.addView(bar, new LinearLayout.LayoutParams(-1, -2));
-    }
-
     // ---- the game
 
     private boolean installed() {
@@ -486,7 +541,7 @@ public class LauncherActivity extends Activity {
             copy(in, out);
             unzip("res.zip", getFilesDir()); // fonts, translations, the online screens' pictures
         } catch (IOException e) {
-            note("ERROR: " + e.getMessage());
+            Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
         keepPrevious("game.log", "game_prev.log");
@@ -515,7 +570,7 @@ public class LauncherActivity extends Activity {
         }
         Uri uri = data.getData();
         installing = true;
-        showLibrary();
+        show(0);
         line("Instalando. No cierres la app; tarda varios minutos.");
         new Thread(() -> {
             try (ParcelFileDescriptor iso = getContentResolver().openFileDescriptor(uri, "r")) {
@@ -532,7 +587,7 @@ public class LauncherActivity extends Activity {
             }
             ui.post(() -> {
                 installing = false;
-                showLibrary();
+                show(0);
             });
         }).start();
     }
