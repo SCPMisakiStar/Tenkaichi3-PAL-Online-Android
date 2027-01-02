@@ -60,7 +60,7 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** The launcher: one upright page with four tabs. The options are written to bt3_settings.txt, which the game and its
+/** The launcher: one upright page with five tabs. The options are written to bt3_settings.txt, which the game and its
     own menu (START + SELECT) read. */
 public class LauncherActivity extends Activity {
     private static final int PICK_ISO = 1, PICK_MOD_FILE = 2, PICK_MOD_FOLDER = 3;
