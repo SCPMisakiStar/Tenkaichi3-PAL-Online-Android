@@ -725,6 +725,8 @@ __attribute__((constructor)) static void Port_MapMemory(void) {
 #if defined(__APPLE__)
     map(STACK_BASE, STACK_SIZE, "the game thread's stack");
     low_region_take(); /* the region of Port_LowAlloc, now (see there) */
+#elif defined(BT3_WINDOW) /* Android (its game stack is mapped by Port_AndroidRun) */
+    low_region_take(); /* before the start's state is saved: an online match goes back to it */
 #elif defined(__x86_64__) && !defined(_WIN32)
     mallopt(M_MMAP_MAX, 0);
     mallopt(M_ARENA_MAX, 1);
