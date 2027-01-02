@@ -1,6 +1,8 @@
 package org.bt3.android;
 
 import android.app.Activity;
+import java.text.ParseException;
+import android.app.AlertDialog;
 import android.app.ActivityManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -266,32 +268,179 @@ public class LauncherActivity extends Activity {
 
     private void showDiagnostics() {
         heading("Registro");
-        String log = named(read("game.log"));
-        card("Compartir");
-        button("Compartir registro (.txt)", true, () -> exportLog(true));
-        button("Guardar en Descargas", true, () -> exportLog(false));
-        button("Copiar", !log.isEmpty(), () -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
-                .setPrimaryClip(ClipData.newPlainText("bt3", log)));
+        boolean last = hasLastSession();
+        String all = last ? lastSession() : "";
+        File[] earlier = history();
+
+        card("Última sesión");
+        if (last) {
+            long when = new File(getFilesDir(), "game.log").lastModified();
+            String title = summary(when, all);
+            note(title);
+            button("Compartir", true, () -> exportLog(all, true));
+            button("Más opciones", true, () -> sessionMenu(title, all, null));
+        } else {
+            note("Todavía no hay registro.");
+        }
+
+        card("Historial (" + earlier.length + ")");
+        if (earlier.length == 0) {
+            note("Al jugar de nuevo, la sesión anterior se guarda aquí. Se conservan las últimas " + HISTORY + ".");
+        }
+        for (File f : earlier) {
+            String text = readAll("historial/" + f.getName());
+            long when = f.lastModified();
+            try {
+                when = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).parse(f.getName().substring(7, 22)).getTime();
+            } catch (ParseException | IndexOutOfBoundsException ignored) {
+            }
+            String title = summary(when, text);
+            button(title, true, () -> sessionMenu(title, text, f));
+        }
+        if (earlier.length > 0) {
+            button("Compartir todo en un archivo", true, () -> {
+                StringBuilder s = new StringBuilder(all);
+                for (File f : earlier) {
+                    s.append("\n\n########## ").append(f.getName()).append(" ##########\n").append(readAll("historial/" + f.getName()));
+                }
+                exportLog(s.toString(), true);
+            });
+        }
 
         card("Pruebas");
         button("Pelea de demostración", installed() && !installing, () -> start("demo"));
-
-        card("Última sesión");
-        TextView t = text(log.isEmpty() ? "Todavía no hay registro." : log, 10, SOFT);
-        t.setTypeface(Typeface.MONOSPACE);
-        card.addView(t);
     }
 
-    private void keepPrevious(String name, String as) {
-        File from = new File(getFilesDir(), name), to = new File(getFilesDir(), as);
-        to.delete();
-        if (from.exists()) {
-            from.renameTo(to);
+    // ---- the logs: the last session's files, and one file per earlier session in historial/
+
+    private static final int HISTORY = 20;
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "?";
         }
     }
 
-    /** Writes everything known about the last two sessions to Descargas/BT3, and offers to send the file. */
-    private void exportLog(boolean share) {
+    /** What the session about to start is: the phone, and the options as they are now. */
+    private void writeSessionHeader(String mode) {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
+        String header = "BT3 Android " + version() + "\nfecha: "
+                + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()) + "\nmodo: " + mode
+                + "\ntelefono: " + Build.MANUFACTURER + ' ' + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", "
+                + Build.HARDWARE + ", RAM " + (memory.totalMem >> 20) + " MB (libre " + (memory.availMem >> 20) + " MB)\n"
+                + "\n== ajustes ==\n" + readAll("bt3_settings.txt");
+        write(new File(getFilesDir(), "sesion.txt"), header);
+    }
+
+    private void write(File to, String text) {
+        try (OutputStream out = new FileOutputStream(to)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** The last session as one text. */
+    private String lastSession() {
+        String header = readAll("sesion.txt");
+        // (addresses are named with this version's list of symbols: another version's are left as numbers)
+        boolean same = header.startsWith("BT3 Android " + version() + "\n");
+        StringBuilder s = new StringBuilder(header.isEmpty() ? "BT3 Android (sesión sin cabecera)\n" : header);
+        section(s, "fallo", "bt3_crash.txt", same);
+        section(s, "temperatura", "termico.txt", same);
+        section(s, "registro", "game.log", same);
+        return s.toString();
+    }
+
+    private void section(StringBuilder s, String title, String file, boolean name) {
+        String text = readAll(file);
+        if (!text.isEmpty()) {
+            s.append("\n== ").append(title).append(" ==\n").append(name ? named(text) : text);
+        }
+    }
+
+    private boolean hasLastSession() {
+        return new File(getFilesDir(), "game.log").exists() || new File(getFilesDir(), "bt3_crash.txt").exists();
+    }
+
+    /** Moves the last session into the history, before a new one writes over it. */
+    private void archive() {
+        if (!hasLastSession()) {
+            return;
+        }
+        File dir = new File(getFilesDir(), "historial");
+        dir.mkdirs();
+        File log = new File(getFilesDir(), "game.log");
+        long when = log.exists() ? log.lastModified() : System.currentTimeMillis();
+        write(new File(dir, "sesion-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date(when)) + ".txt"),
+                lastSession());
+        for (String name : new String[] { "game.log", "bt3_crash.txt", "termico.txt", "sesion.txt" }) {
+            new File(getFilesDir(), name).delete();
+        }
+        File[] old = history();
+        for (int i = HISTORY; i < old.length; i++) {
+            old[i].delete();
+        }
+    }
+
+    /** The earlier sessions, the newest first. */
+    private File[] history() {
+        File[] files = new File(getFilesDir(), "historial").listFiles();
+        if (files == null) {
+            return new File[0];
+        }
+        Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
+        return files;
+    }
+
+    /** "02/01 14:05 · v0.15 · pelea 21.3 img/s": the speed is the average over the log's heavy 5-second spans. */
+    private String summary(long when, String text) {
+        StringBuilder s = new StringBuilder(new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date(when)));
+        Matcher m = Pattern.compile("^BT3 Android ([0-9.]+)").matcher(text);
+        if (m.find()) {
+            s.append("  \u00B7  v").append(m.group(1));
+        }
+        Matcher rend = Pattern.compile("rend: ([0-9.,]+) img/s.*\\n.*\\n.*?(\\d+) dibujos").matcher(text);
+        double sum = 0;
+        int n = 0;
+        while (rend.find()) {
+            if (Integer.parseInt(rend.group(2)) >= 200) {
+                sum += Double.parseDouble(rend.group(1).replace(',', '.'));
+                n++;
+            }
+        }
+        if (n > 0) {
+            s.append("  \u00B7  pelea ").append(String.format(Locale.US, "%.1f", sum / n)).append(" img/s");
+        }
+        if (text.contains("\n== fallo ==\n")) {
+            s.append("  \u00B7  con fallo");
+        }
+        return s.toString();
+    }
+
+    private void sessionMenu(String title, String text, File file) {
+        String[] actions = file == null ? new String[] { "Compartir", "Guardar en Descargas", "Copiar" }
+                : new String[] { "Compartir", "Guardar en Descargas", "Copiar", "Borrar" };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
+                .setItems(actions, (dialog, which) -> {
+                    if (which == 0 || which == 1) {
+                        exportLog(text, which == 0);
+                    } else if (which == 2) {
+                        // (a very long text does not fit in the clipboard: its end is what matters)
+                        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText(
+                                "bt3", text.substring(Math.max(0, text.length() - 100000))));
+                    } else {
+                        file.delete();
+                        show(tab);
+                    }
+                }).show();
+    }
+
+    /** Writes a session (or all of them) to Descargas/BT3, and offers to send the file. */
+    private void exportLog(String text, boolean share) {
         String name = "bt3-registro-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);
@@ -304,7 +453,7 @@ public class LauncherActivity extends Activity {
                 throw new IOException("no se pudo crear el archivo");
             }
             try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                out.write(report().getBytes(StandardCharsets.UTF_8));
+                out.write(text.getBytes(StandardCharsets.UTF_8));
             }
         } catch (IOException | RuntimeException e) {
             Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -316,37 +465,6 @@ public class LauncherActivity extends Activity {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(ClipData.newRawUri(name, uri));
             startActivity(Intent.createChooser(send, "Compartir registro"));
-        }
-    }
-
-    private String report() {
-        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-        ((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(memory);
-        String version = "?";
-        try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (PackageManager.NameNotFoundException ignored) {
-        }
-        StringBuilder s = new StringBuilder();
-        s.append("BT3 Android ").append(version).append('\n')
-                .append("telefono: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(", Android ").append(Build.VERSION.RELEASE).append(", ").append(Build.HARDWARE)
-                .append(", RAM ").append(memory.totalMem >> 20).append(" MB (libre ")
-                .append(memory.availMem >> 20).append(" MB)\n");
-        s.append("\n== ajustes ==\n").append(readAll("bt3_settings.txt"));
-        section(s, "ultima sesion: fallo", "bt3_crash.txt");
-        section(s, "ultima sesion: temperatura", "termico.txt");
-        section(s, "ultima sesion: registro", "game.log");
-        section(s, "sesion anterior: fallo", "crash_prev.txt");
-        section(s, "sesion anterior: temperatura", "termico_prev.txt");
-        section(s, "sesion anterior: registro", "game_prev.log");
-        return s.toString();
-    }
-
-    private void section(StringBuilder s, String title, String file) {
-        String text = readAll(file);
-        if (!text.isEmpty()) {
-            s.append("\n== ").append(title).append(" ==\n").append(named(text));
         }
     }
 
@@ -553,9 +671,8 @@ public class LauncherActivity extends Activity {
             Toast.makeText(this, "ERROR: " + e.getMessage(), Toast.LENGTH_LONG).show();
             return;
         }
-        keepPrevious("game.log", "game_prev.log");
-        keepPrevious("bt3_crash.txt", "crash_prev.txt");
-        keepPrevious("termico.txt", "termico_prev.txt");
+        archive();
+        writeSessionHeader(mode);
         startActivity(new Intent(this, GameActivity.class).putExtra("mode", mode));
     }
 
@@ -633,12 +750,6 @@ public class LauncherActivity extends Activity {
         } catch (IOException e) {
             return "";
         }
-    }
-
-    /** The end of a file. */
-    private String read(String name) {
-        String s = readAll(name);
-        return s.length() > 6000 ? s.substring(s.length() - 6000) : s;
     }
 
     private long[] addresses;
